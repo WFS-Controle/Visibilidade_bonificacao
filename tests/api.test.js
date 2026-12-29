@@ -1,0 +1,429 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { criarAmbiente } = require('./harness');
+const { abaSemanal, abaLongoPrazo, DIAS } = require('./fixtures');
+
+const ID_BONIF = 'ID_BONIFICACAO_TESTE';
+const ID_ACESSOS = 'ID_ACESSOS_TESTE';
+
+const ACESSOS = [
+  ['Nome', 'E-mail', 'Perfil', 'Gestor', 'Ativo'],
+  ['Dira Diretora', 'dira@exemplo.com', 'DIRETORIA', '', 'SIM'],
+  ['Ana Gestora', 'Ana@Exemplo.com ', 'GESTOR', 'ana gestora', 'SIM'],
+  ['José Ângelo', 'jose@exemplo.com', 'GESTOR', 'Jose Angelo', ''],
+  ['Duas Equipes', 'duas@exemplo.com', 'GESTOR', 'BRUNO GESTOR; ANA GESTORA', 'SIM'],
+  ['Saiu da Empresa', 'saiu@exemplo.com', 'GESTOR', 'BRUNO GESTOR', 'NÃO'],
+  ['Sem Equipe', 'semequipe@exemplo.com', 'GESTOR', '', 'SIM'],
+  ['Perfil Estranho', 'estranho@exemplo.com', 'ADMIN', '', 'SIM']
+];
+
+function novo(opcoes) {
+  const amb = criarAmbiente(opcoes);
+  const abasB = [
+    amb.criarAba('20/06 - 20/07', [['x']], true),
+    amb.criarAba('NOVA BONIFICAÇÃO 04/12 - 31/01', abaLongoPrazo()),
+    amb.criarAba('BONIFICAÇÃO SEMANAL 14/12 A 20/12', abaSemanal(DIAS(14), 1, 120)),
+    amb.criarAba('BONIFICAÇÃO SEMANAL 21/12 A 27/12', abaSemanal(DIAS(21), 2, 200)),
+    amb.criarAba('BONIFICAÇÃO SEMANAL 28/12 A 03/01', abaSemanal(DIAS(28), 3, 50)),
+    amb.criarAba('TOTAL HE', [['a']]),
+    amb.criarAba('ATIVOS', [])
+  ];
+  amb.criarPlanilha(ID_BONIF, 'BONIFICAÇÃO TESTE', abasB);
+  amb.criarPlanilha(ID_ACESSOS, 'ACESSOS TESTE', [amb.criarAba('ACESSOS', ACESSOS.map((l) => l.slice()))]);
+  amb.propriedades.PLANILHA_BONIFICACAO_ID = ID_BONIF;
+  amb.propriedades.PLANILHA_ACESSOS_ID = ID_ACESSOS;
+  amb.propriedades.SEGREDO_SESSAO = 'segredo-de-teste-' + 'x'.repeat(48);
+  return amb;
+}
+
+const codigoDoUltimoEmail = (amb) => {
+  const m = /Seu código de acesso: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].subject);
+  return m[1] + m[2];
+};
+
+function login(amb, email) {
+  amb.post({ acao: 'pedirCodigo', email });
+  const r = amb.post({ acao: 'entrar', email, codigo: codigoDoUltimoEmail(amb) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r;
+}
+
+// ---------------------------------------------------------------- utilitários
+test('parseDuracao_ e formatarHM_', () => {
+  const a = novo();
+  const p = (v) => a.fn('parseDuracao_', v);
+  assert.equal(p('0:39:00'), 39 * 60);
+  assert.equal(p('78:07:00'), 78 * 3600 + 7 * 60);
+  assert.equal(p('01:06:00'), 3960);
+  assert.equal(p('12:30'), 12 * 3600 + 30 * 60);
+  assert.equal(p('-'), 0);
+  assert.equal(p(''), 0);
+  assert.equal(p(null), 0);
+  assert.equal(p('texto'), 0);
+  assert.equal(a.fn('formatarHM_', 22059 * 3600 + 54 * 60), '22059:54');
+  assert.equal(a.fn('formatarHM_', 0), '0:00');
+});
+
+test('chaveTexto_ ignora acento, caixa e espaços', () => {
+  const a = novo();
+  assert.equal(a.fn('chaveTexto_', '  José   Ângelo '), 'JOSE ANGELO');
+  assert.equal(a.fn('chaveTexto_', 'Gestor NãO Localizado'), 'GESTOR NAO LOCALIZADO');
+});
+
+test('cache de objeto grande: ida e volta com mais de 200 KB', () => {
+  const a = novo();
+  const grande = { itens: Array.from({ length: 6000 }, (_, i) => ({ i, t: 'x'.repeat(20) + Math.random() })) };
+  a.ctx.__g = grande;
+  a.fn('cachePutLargo_', 'teste', grande, 60);
+  const volta = JSON.parse(JSON.stringify(a.fn('cacheGetLargo_', 'teste')));
+  assert.deepEqual(volta, grande);
+  a.avancar(61000);
+  assert.equal(a.fn('cacheGetLargo_', 'teste'), null, 'deve expirar');
+});
+
+// ---------------------------------------------------------------- semanas e cálculo
+test('listarSemanas_: ordem cronológica com virada de ano, ignora abas ocultas e outras', () => {
+  const a = novo();
+  const r = JSON.parse(JSON.stringify(a.fn('listarSemanas_', a.fn('abrirBonificacao_'))));
+  assert.deepEqual(r.semanas.map((s) => s.rotulo), ['28/12 a 03/01', '21/12 a 27/12', '14/12 a 20/12']);
+  assert.equal(r.padrao, '2812-0301');
+});
+
+test('semanal (Diretoria): KPIs conferem com cálculo independente', () => {
+  const a = novo();
+  const sessao = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'semanal', token: sessao.token, semana: '2112-2712' });
+  assert.equal(r.ok, true);
+
+  const linhas = abaSemanal(DIAS(21), 2, 200).slice(1, 201);
+  const dias = (l) => l.slice(4, 11).filter((v) => v !== '-').length;
+  const esperado5 = linhas.filter((l) => dias(l) >= 5).length;
+  assert.equal(r.kpis.colaboradores, 200);
+  assert.equal(r.kpis.cincoMais, esperado5);
+  assert.equal(r.kpis.menosCinco, 200 - esperado5);
+  assert.equal(r.pessoas.length, 200);
+  assert.equal(r.distribuicao.reduce((s, x) => s + x.qtd, 0), 200);
+  // total em segundos = soma da coluna Total da planilha
+  const seg = (v) => { const m = /^(\d+):(\d\d):(\d\d)$/.exec(v); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0; };
+  assert.equal(r.kpis.horasTotal, linhas.reduce((s, l) => s + seg(l[11]), 0));
+  // consolidado por gestor soma o total
+  assert.equal(r.gestores.reduce((s, g) => s + g.colaboradores, 0), 200);
+  assert.ok(r.gestores.some((g) => g.gestor === 'SEM GESTOR LOCALIZADO'), 'rótulo padronizado para "NãO Localizado"');
+  assert.equal(r.semanas.length, 3);
+  assert.equal(r.semana.dias.length, 7);
+});
+
+test('semanal: semana padrão = a mais recente', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'semanal', token: s.token });
+  assert.equal(r.semana.rotulo, '28/12 a 03/01');
+});
+
+test('semanal: semana inexistente é recusada e id malformado cai no padrão (nunca lê aba arbitrária)', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  assert.equal(a.post({ acao: 'semanal', token: s.token, semana: '0101-0701' }).erro, 'semana_invalida');
+  const r = a.post({ acao: 'semanal', token: s.token, semana: 'TOTAL HE' });
+  assert.equal(r.ok, true);
+  assert.equal(r.semana.rotulo, '28/12 a 03/01');
+});
+
+test('gestor vê SOMENTE a própria equipe (acento e caixa não importam)', () => {
+  const a = novo();
+  const s = login(a, 'ana@exemplo.com');
+  assert.equal(s.usuario.perfil, 'GESTOR');
+  const r = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  assert.equal(r.ok, true);
+  assert.ok(r.pessoas.length > 0);
+  assert.ok(r.pessoas.every((p) => p.g === 'ANA GESTORA'));
+  assert.equal(r.gestores.length, 1);
+  assert.equal(r.gestores[0].gestor, 'ANA GESTORA');
+  assert.equal(r.kpis.colaboradores, r.pessoas.length);
+  // nenhum nome de outra equipe vaza no JSON
+  assert.ok(!JSON.stringify(r).includes('BRUNO GESTOR'));
+});
+
+test('gestor com duas equipes vê as duas; sem-gestor só a Diretoria vê', () => {
+  const a = novo();
+  const s = login(a, 'duas@exemplo.com');
+  const r = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  const equipes = new Set(r.pessoas.map((p) => p.g));
+  assert.deepEqual([...equipes].sort(), ['ANA GESTORA', 'BRUNO GESTOR']);
+  assert.ok(!equipes.has('SEM GESTOR LOCALIZADO'));
+});
+
+test('painel da Diretoria: matriz, totais e permissão', () => {
+  const a = novo();
+  const d = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'diretoria', token: d.token });
+  assert.equal(r.ok, true);
+  assert.equal(r.periodo, '04/12 - 31/01');
+  assert.equal(r.kpis.total, 8);
+  assert.equal(r.kpis.assinados, 5);          // 5 ASSINADO; "" e PENDENTE não contam
+  assert.equal(r.kpis.pendentes, 3);
+  assert.equal(r.kpis.pct, 63);
+  assert.deepEqual(r.turnos, ['T1', 'T2', 'T3', 'T4']);
+  const limpeza = r.setores.find((s) => s.setor === 'LIMPEZA'); // usa a 1ª coluna SETOR (D)
+  assert.equal(limpeza.n, 3); assert.equal(limpeza.a, 2);
+  assert.equal(limpeza.celulas.T3.status, 'parcial');
+  assert.equal(limpeza.celulas.T2.status, 'ok');
+  const seguranca = r.setores.find((s) => s.setor === 'SEGURANÇA');
+  assert.equal(seguranca.celulas.T4.n, 2); assert.equal(seguranca.celulas.T4.a, 1);
+  assert.equal(r.kpis.horasNaoAutorizadas, 3960);
+  // gestor não acessa
+  const g = login(a, 'ana@exemplo.com');
+  const neg = a.post({ acao: 'diretoria', token: g.token });
+  assert.equal(neg.ok, false); assert.equal(neg.erro, 'sem_permissao');
+  assert.ok(!JSON.stringify(neg).includes('PESSOA TESTE'));
+});
+
+test('painel da Diretoria usa a 2ª coluna SETOR quando configurado', () => {
+  const a = novo();
+  a.ctx.CONFIG.OCORRENCIA_COLUNA_SETOR = 2;
+  const d = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'diretoria', token: d.token, forcar: true });
+  assert.ok(r.setores.some((s) => s.setor === 'RAMPA NARROW'));
+});
+
+test('leitura usa cache e "forcar" respeita o intervalo mínimo de 15 s', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const aba = a.fn('abrirBonificacao_').getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12');
+  const r1 = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  aba._valores[1][3] = 'NOVO GESTOR';             // muda a planilha depois da leitura
+  const r2 = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  assert.equal(r2.lidoEm, r1.lidoEm, 'segunda leitura veio do cache');
+  const r3 = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712', forcar: true });
+  assert.equal(r3.lidoEm, r1.lidoEm, 'forçar em menos de 15 s ainda usa o cache');
+  a.avancar(16000);
+  const r4 = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712', forcar: true });
+  assert.ok(r4.lidoEm > r1.lidoEm);
+  assert.ok(r4.gestores.some((g) => g.gestor === 'NOVO GESTOR'), 'dado novo aparece após atualizar');
+});
+
+test('qualidade: célula de hora com formato estranho é contada (não some em silêncio)', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const ss = a.fn('abrirBonificacao_');
+  const sem = ss.getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12')._valores;
+  const antes = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  assert.equal(antes.qualidade.celulasIlegiveis, 0);
+  sem[1][4] = '30/12/1899 02:40:00'; sem[2][5] = '#REF!';
+  ss.getSheetByName('NOVA BONIFICAÇÃO 04/12 - 31/01')._valores[1][5] = 'abc';
+  a.avancar(20000);
+  const r = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712', forcar: true });
+  assert.equal(r.qualidade.celulasIlegiveis, 2);
+  const d = a.post({ acao: 'diretoria', token: s.token, forcar: true });
+  assert.equal(d.qualidade.celulasIlegiveis, 1);
+});
+
+test('qualidade: gestor só conta células da própria equipe', () => {
+  const a = novo();
+  const ss = a.fn('abrirBonificacao_');
+  const sem = ss.getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12')._valores;
+  const outro = sem.findIndex((l, i) => i > 0 && l[3] === 'BRUNO GESTOR');
+  sem[outro][4] = 'lixo';
+  const g = login(a, 'ana@exemplo.com');
+  assert.equal(a.post({ acao: 'semanal', token: g.token, semana: '2112-2712' }).qualidade.celulasIlegiveis, 0);
+});
+
+test('layout inesperado gera erro genérico (sem vazar detalhes)', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  a.fn('abrirBonificacao_').getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12')._valores[0][1] = 'Coluna Trocada';
+  const r = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  assert.equal(r.ok, false); assert.equal(r.erro, 'erro_interno');
+  assert.ok(!JSON.stringify(r).includes('Layout'));
+});
+
+// ---------------------------------------------------------------- login
+test('e-mail não autorizado: mesma resposta, nenhum e-mail enviado', () => {
+  const a = novo();
+  const r1 = a.post({ acao: 'pedirCodigo', email: 'intruso@exemplo.com' });
+  const r2 = a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.mensagem, r2.mensagem);
+  assert.equal(a.contadores.mailsEnviados, 1, 'só o autorizado recebeu e-mail');
+  assert.equal(a.saidaEmails[0].to, 'dira@exemplo.com');
+  assert.ok(a.contadores.sleep >= 1, 'caminho não autorizado equaliza o tempo');
+});
+
+test('quem não pode entrar: Ativo=NÃO, perfil inválido, gestor sem equipe', () => {
+  const a = novo();
+  for (const e of ['saiu@exemplo.com', 'estranho@exemplo.com', 'semequipe@exemplo.com', 'jose@exemplo.com']) {
+    a.post({ acao: 'pedirCodigo', email: e });
+  }
+  // jose@: coluna Ativo vazia = ativo (padrão SIM)
+  assert.equal(a.contadores.mailsEnviados, 1);
+  assert.equal(a.saidaEmails[0].to, 'jose@exemplo.com');
+});
+
+test('e-mail com caixa/espacos diferentes é reconhecido', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: '  ANA@exemplo.COM ' });
+  assert.equal(a.contadores.mailsEnviados, 1);
+});
+
+test('e-mail do código: 8 dígitos, sem link, sem o código no log', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const m = a.saidaEmails[0];
+  assert.match(m.subject, /^Seu código de acesso: \d{4}-\d{4}$/);
+  assert.ok(!/https?:\/\//.test(m.body + m.htmlBody), 'sem links no e-mail');
+  assert.equal(m.name, 'Painel de Bonificação');
+  assert.equal(codigoDoUltimoEmail(a).length, 8);
+});
+
+test('login completo e uso único do código', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const cod = codigoDoUltimoEmail(a);
+  const ok = a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: cod.slice(0, 4) + '-' + cod.slice(4) });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.usuario.perfil, 'DIRETORIA');
+  assert.ok(ok.token.length > 60);
+  const reuso = a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: cod });
+  assert.equal(reuso.ok, false);
+  assert.equal(reuso.erro, 'codigo_invalido');
+});
+
+test('código expira em 10 minutos', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const cod = codigoDoUltimoEmail(a);
+  a.avancar(601 * 1000);
+  assert.equal(a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: cod }).ok, false);
+});
+
+test('5 erros invalidam o código; mesmo o código certo depois não funciona', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const cod = codigoDoUltimoEmail(a);
+  const errado = cod === '00000000' ? '11111111' : '00000000';
+  for (let i = 0; i < 5; i++) {
+    assert.equal(a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: errado }).erro, 'codigo_invalido');
+  }
+  assert.equal(a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: cod }).ok, false);
+});
+
+test('3 códigos esgotados na mesma hora bloqueiam o e-mail por 1 hora', () => {
+  const a = novo();
+  const errado = '12345678';
+  for (let rodada = 0; rodada < 3; rodada++) {
+    a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+    for (let i = 0; i < 5; i++) a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: errado });
+  }
+  const antes = a.contadores.mailsEnviados;
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(a.contadores.mailsEnviados, antes, 'bloqueado: não envia mais e-mail');
+  a.avancar(3601 * 1000);
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(a.contadores.mailsEnviados, antes + 1, 'após 1 h volta ao normal');
+});
+
+test('limite de 3 pedidos por hora por e-mail', () => {
+  const a = novo();
+  for (let i = 0; i < 6; i++) a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(a.contadores.mailsEnviados, 3);
+});
+
+test('limite global de pedidos protege a cota de e-mail', () => {
+  const a = novo();
+  a.ctx.CONFIG.PEDIDOS_MAX_GLOBAL_POR_HORA = 2;
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  a.post({ acao: 'pedirCodigo', email: 'ana@exemplo.com' });
+  a.post({ acao: 'pedirCodigo', email: 'duas@exemplo.com' });
+  assert.equal(a.contadores.mailsEnviados, 2);
+});
+
+test('sem cota de e-mail: não envia e responde igual', () => {
+  const a = novo({ cotaEmail: 1 });
+  const r = a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(r.ok, true);
+  assert.equal(a.contadores.mailsEnviados, 0);
+});
+
+test('e-mail malformado é rejeitado sem consultar nada', () => {
+  const a = novo();
+  assert.equal(a.post({ acao: 'pedirCodigo', email: 'isto nao e email' }).erro, 'email_invalido');
+  assert.equal(a.post({ acao: 'pedirCodigo', email: 123 }).erro, 'email_invalido');
+});
+
+// ---------------------------------------------------------------- sessão
+test('token adulterado, truncado ou de outro segredo é recusado', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const [corpo, ass] = s.token.split('.');
+  const forjado = Buffer.from(JSON.stringify({ e: 'dira@exemplo.com', x: Date.now() + 1e9, j: 'x' })).toString('base64url') + '.' + ass;
+  for (const t of [s.token.slice(0, -2), corpo + '.' + 'a'.repeat(64), forjado, '', 'abc', null, 42, {}]) {
+    assert.equal(a.post({ acao: 'semanal', token: t }).erro, 'sessao_invalida');
+  }
+  // trocar a identidade dentro do corpo invalida a assinatura
+  const corpoOutro = Buffer.from(JSON.stringify({ e: 'ana@exemplo.com', x: Date.now() + 1e9, j: 'x' })).toString('base64url');
+  assert.equal(a.post({ acao: 'perfil', token: corpoOutro + '.' + ass }).erro, 'sessao_invalida');
+});
+
+test('sessão expira em 12 horas', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  a.avancar(11 * 3600 * 1000);
+  assert.equal(a.post({ acao: 'perfil', token: s.token }).ok, true);
+  a.avancar(2 * 3600 * 1000);
+  assert.equal(a.post({ acao: 'perfil', token: s.token }).erro, 'sessao_invalida');
+});
+
+test('remover o e-mail da lista derruba a sessão (mesmo com token válido)', () => {
+  const a = novo();
+  const s = login(a, 'ana@exemplo.com');
+  assert.equal(a.post({ acao: 'semanal', token: s.token }).ok, true);
+  const ss = a.fn('SpreadsheetApp.openById', 'ID_ACESSOS_TESTE');
+  ss.getSheetByName('ACESSOS')._valores[2][4] = 'NÃO'; // desativa Ana
+  a.avancar(61000);                                    // vence o cache de 60 s da lista
+  assert.equal(a.post({ acao: 'semanal', token: s.token }).erro, 'sessao_invalida');
+});
+
+test('revogarSessoes() invalida todos os tokens', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  a.fn('revogarSessoes');
+  assert.equal(a.post({ acao: 'perfil', token: s.token }).erro, 'sessao_invalida');
+});
+
+// ---------------------------------------------------------------- API
+test('requisições inválidas', () => {
+  const a = novo();
+  assert.equal(a.post('não é json').erro, 'requisicao_invalida');
+  assert.equal(a.post('[]').erro, 'requisicao_invalida');
+  assert.equal(a.post({ acao: 123 }).erro, 'requisicao_invalida');
+  assert.equal(a.post({ acao: 'apagarTudo' }).erro, 'acao_invalida');
+  assert.equal(a.post(JSON.stringify({ acao: 'perfil', token: 'x'.repeat(5000) })).erro, 'requisicao_invalida');
+  const r = JSON.parse(a.fn('doGet').getContent());
+  assert.equal(r.ok, true);
+  assert.ok(!('pessoas' in r));
+});
+
+test('dados nunca saem sem token (todas as rotas)', () => {
+  const a = novo();
+  for (const acao of ['perfil', 'semanal', 'diretoria']) {
+    const r = a.post({ acao });
+    assert.equal(r.erro, 'sessao_invalida');
+    assert.ok(!JSON.stringify(r).includes('COLABORADOR'));
+  }
+});
+
+test('o log de acessos é gravado e não contém códigos nem tokens', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'intruso@exemplo.com' });
+  const s = login(a, 'dira@exemplo.com');
+  a.post({ acao: 'semanal', token: s.token });
+  const ss = a.fn('SpreadsheetApp.openById', 'ID_ACESSOS_TESTE');
+  const log = JSON.parse(JSON.stringify(ss.getSheetByName('LOG_ACESSOS')._valores));
+  assert.deepEqual(log[0], ['Data/hora', 'E-mail', 'Ação', 'Resultado', 'Detalhe']);
+  const texto = JSON.stringify(log);
+  assert.ok(texto.includes('NAO_AUTORIZADO') && texto.includes('ENVIADO') && texto.includes('"OK"'));
+  assert.ok(!texto.includes(s.token));
+  assert.ok(!texto.includes(codigoDoUltimoEmail(a)));
+  assert.match(log[1][0], /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/);
+});

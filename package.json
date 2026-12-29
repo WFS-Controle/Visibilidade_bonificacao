@@ -1,0 +1,14 @@
+{
+  "name": "painel-bonificacao",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Painel de Bonificação: site estático (GitHub Pages) + API em Google Apps Script com login por código enviado ao e-mail.",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "demo": "node tests/gerar-demo.js",
+    "verificar": "node tests/verificar-site.js",
+    "e2e": "node tests/e2e-demo.js"
+  },
+  "engines": { "node": ">=20" },
+  "devDependencies": { "puppeteer-core": "^24.0.0" }
+}

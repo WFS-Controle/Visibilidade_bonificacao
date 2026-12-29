@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+*.log
+# Nunca versionar dados reais, exportações da planilha ou credenciais
+*.csv
+!docs/modelo-acessos.csv
+*.xlsx
+.env
+*.pem
+*.key

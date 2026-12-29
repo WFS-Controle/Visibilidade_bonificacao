@@ -1,0 +1,106 @@
+/**
+ * PAINEL DE BONIFICAÇÃO — API (Google Apps Script)
+ * ------------------------------------------------------------------
+ * Projeto INDEPENDENTE do projeto "Bonificação - Painéis de Resumo".
+ * Este script só LÊ a planilha de bonificação (nunca grava nela) e serve
+ * os dados em JSON para o site hospedado no GitHub Pages, depois de o
+ * usuário se identificar por um código enviado ao e-mail dele.
+ *
+ * Arquivos:
+ *   Config.gs  configuração e instalação (este arquivo)
+ *   Util.gs    funções auxiliares (tempo, texto, hash, cache)
+ *   Auth.gs    lista de acessos, código por e-mail, sessão, log
+ *   Dados.gs   leitura da planilha e cálculo dos painéis
+ *   Api.gs     doGet / doPost (única porta de entrada)
+ */
+
+/** Preencha UMA vez (ou deixe e use o menu) e execute instalar(). */
+var INSTALACAO = {
+  // ID da planilha "BONIFICAÇÃO ..." (o trecho entre /d/ e /edit na URL)
+  PLANILHA_BONIFICACAO_ID: 'COLE_AQUI_O_ID_DA_PLANILHA_DE_BONIFICACAO',
+  // ID da planilha de ACESSOS (lista de quem pode entrar) — ver docs/GUIA-CONFIGURACAO.md
+  PLANILHA_ACESSOS_ID: 'COLE_AQUI_O_ID_DA_PLANILHA_DE_ACESSOS'
+};
+
+var CONFIG = {
+  VERSAO: '1.0.0',
+  NOME_SISTEMA: 'Painel de Bonificação',
+
+  // ---- Abas da planilha de bonificação ----
+  // Semanais: "BONIFICAÇÃO SEMANAL 21/12 A 27/12" (a comparação ignora acentos e maiúsculas)
+  PREFIXO_ABA_SEMANAL: 'BONIFICACAO SEMANAL',
+  // Longo prazo (painel da Diretoria): usa a aba que começa com este texto.
+  // Para fixar uma aba específica, defina a propriedade do script ABA_LONGO_PRAZO.
+  PREFIXO_ABA_LONGO_PRAZO: 'NOVA BONIFICACAO',
+  // Qual coluna "SETOR" usar no painel da Diretoria: 1 = primeira (coluna D), 2 = segunda (coluna K)
+  OCORRENCIA_COLUNA_SETOR: 1,
+  // Dias com hora extra na semana para contar como "Sim"
+  LIMITE_DIAS_FREQUENCIA: 5,
+
+  // ---- Planilha de acessos ----
+  ABA_ACESSOS: 'ACESSOS',
+  ABA_LOG: 'LOG_ACESSOS',
+
+  // ---- Login por código ----
+  CODIGO_DIGITOS: 8,
+  CODIGO_VALIDADE_S: 600,          // 10 minutos
+  CODIGO_MAX_TENTATIVAS: 5,        // erros por código antes de invalidá-lo
+  PEDIDOS_MAX_POR_HORA: 3,         // códigos por e-mail por hora
+  PEDIDOS_MAX_GLOBAL_POR_HORA: 60, // proteção da cota diária de e-mails
+  FALHAS_MAX_ANTES_BLOQUEIO: 3,    // códigos esgotados na hora => bloqueia o e-mail
+  BLOQUEIO_S: 3600,                // 1 hora
+  SESSAO_HORAS: 12,
+
+  // ---- Cache ----
+  CACHE_DADOS_S: 120,              // segundos que uma leitura da planilha é reaproveitada
+  CACHE_ACESSOS_S: 60              // segundos que a lista de acessos é reaproveitada
+};
+
+var PROP = {
+  BONIFICACAO_ID: 'PLANILHA_BONIFICACAO_ID',
+  ACESSOS_ID: 'PLANILHA_ACESSOS_ID',
+  SEGREDO: 'SEGREDO_SESSAO',
+  ABA_LONGO_PRAZO: 'ABA_LONGO_PRAZO'
+};
+
+function obterProp_(chave, opcional) {
+  var v = PropertiesService.getScriptProperties().getProperty(chave);
+  if (!v && !opcional) throw new Error('Configuração ausente: ' + chave + '. Execute instalar().');
+  return v || '';
+}
+
+/**
+ * Execute UMA vez no editor (menu Executar > instalar).
+ * - grava os IDs das planilhas nas Propriedades do script
+ * - cria o segredo que assina as sessões (se ainda não existir)
+ * - confere se consegue abrir as duas planilhas
+ */
+function instalar() {
+  var props = PropertiesService.getScriptProperties();
+  var b = INSTALACAO.PLANILHA_BONIFICACAO_ID, a = INSTALACAO.PLANILHA_ACESSOS_ID;
+  if (!b || b.indexOf('COLE_AQUI') === 0) throw new Error('Preencha INSTALACAO.PLANILHA_BONIFICACAO_ID em Config.gs');
+  if (!a || a.indexOf('COLE_AQUI') === 0) throw new Error('Preencha INSTALACAO.PLANILHA_ACESSOS_ID em Config.gs');
+  props.setProperty(PROP.BONIFICACAO_ID, b);
+  props.setProperty(PROP.ACESSOS_ID, a);
+  if (!props.getProperty(PROP.SEGREDO)) {
+    props.setProperty(PROP.SEGREDO, Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
+  }
+  var ssB = SpreadsheetApp.openById(b);
+  var ssA = SpreadsheetApp.openById(a);
+  var resumo = {
+    bonificacao: ssB.getName(),
+    semanas: listarSemanas_(ssB).semanas.length,
+    acessos: ssA.getName(),
+    abaAcessos: !!ssA.getSheetByName(CONFIG.ABA_ACESSOS),
+    emailsRestantesHoje: MailApp.getRemainingDailyQuota()
+  };
+  console.log(JSON.stringify(resumo));
+  return resumo;
+}
+
+/** Derruba TODAS as sessões abertas (troca o segredo). Use se suspeitar de vazamento. */
+function revogarSessoes() {
+  PropertiesService.getScriptProperties().setProperty(
+    PROP.SEGREDO, Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
+  console.log('Todas as sessões foram revogadas.');
+}

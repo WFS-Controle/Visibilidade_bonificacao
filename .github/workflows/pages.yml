@@ -1,0 +1,72 @@
+name: Publicar site (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'tests/**'
+      - 'apps-script/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  testar:
+    name: Testes do back-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  publicar:
+    name: Verificar e publicar
+    needs: testar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar se a API já foi configurada
+        id: cfg
+        run: |
+          if grep -Eq "API_URL:[[:space:]]*''" site/config.js; then
+            echo "pronto=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Site ainda não publicado::Cole o endereço da API em site/config.js (API_URL). Veja docs/GUIA-CONFIGURACAO.md."
+          else
+            echo "pronto=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.cfg.outputs.pronto == 'true'
+        with:
+          node-version: 22
+      - name: Conferir configuração de produção
+        if: steps.cfg.outputs.pronto == 'true'
+        run: npm run verificar
+      - uses: actions/configure-pages@v5
+        if: steps.cfg.outputs.pronto == 'true'
+      - name: Montar pacote (sem a demonstração)
+        if: steps.cfg.outputs.pronto == 'true'
+        run: |
+          mkdir _site
+          cp -r site/. _site/
+          rm -rf _site/demo _site/assets/js/demo.js
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.cfg.outputs.pronto == 'true'
+        with:
+          path: _site
+      - id: deploy
+        if: steps.cfg.outputs.pronto == 'true'
+        uses: actions/deploy-pages@v4
