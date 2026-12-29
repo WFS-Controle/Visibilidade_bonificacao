@@ -38,6 +38,10 @@ export function s(tag, attrs, ...filhos) {
 
 export function limpar(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
+/* Esvazia o elemento e coloca os filhos, ignorando null/undefined/false.
+ * (O append() nativo escreveria o texto "null" na tela.) */
+export function preencher(el, ...filhos) { return anexar(limpar(el), filhos); }
+
 /* ---------- ícones (traços no estilo "feather") ---------- */
 const ICONES = {
   refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',

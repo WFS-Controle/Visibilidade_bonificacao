@@ -1,6 +1,7 @@
 /* Tela de login: e-mail -> código de 8 dígitos recebido por e-mail. */
 import { h, icone, limpar } from './dom.js';
 import { API, salvarSessao } from './api.js';
+import { marcaLogin } from './marca.js';
 
 const DIGITOS = 8;
 const REENVIO_S = 60;
@@ -9,14 +10,6 @@ const mascarar = (email) => {
   const [u, d] = email.split('@');
   return (u.length <= 2 ? u[0] : u.slice(0, 2)) + '***@' + d;
 };
-
-export function marca() {
-  return h('div', { class: 'marca' },
-    h('div', { class: 'marca__logo' }, icone('barras', 'ico--lg')),
-    h('div', {},
-      h('div', { class: 'marca__nome' }, 'Painel de Bonificação'),
-      h('div', { class: 'marca__sub' }, 'Horas extras · acompanhamento')));
-}
 
 export function telaLogin({ aoEntrar, aviso }) {
   let etapa = 'email', email = '', timer = null, restante = 0;
@@ -34,7 +27,7 @@ export function telaLogin({ aoEntrar, aviso }) {
 
   function desenhar() {
     limpar(cartao);
-    cartao.append(marca());
+    cartao.append(marcaLogin());
     if (etapa === 'email') cartao.append(formEmail()); else cartao.append(formCodigo());
     cartao.append(h('div', { class: 'login-nota' }, icone('lock'),
       h('span', {}, 'Acesso restrito. Os dados são pessoais (LGPD): não compartilhe seu código nem deixe a sessão aberta em computador de uso comum.')));

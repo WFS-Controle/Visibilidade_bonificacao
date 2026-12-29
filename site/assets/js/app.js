@@ -1,7 +1,8 @@
 /* Ponto de entrada: decide entre login e painéis, e cuida de tema, abas e sessão. */
 import { h, icone, limpar, iniciais } from './dom.js';
 import { API, lerSessao, limparSessao, modoDemo } from './api.js';
-import { telaLogin, marca } from './login.js';
+import { telaLogin } from './login.js';
+import { marcaBarra, logoCheia } from './marca.js';
 import { painelSemanal } from './semanal.js';
 import { painelDiretoria } from './diretoria.js';
 
@@ -9,9 +10,7 @@ const raiz = document.getElementById('raiz');
 let telaAtual = null;
 
 function temaAtual() {
-  const forcado = document.documentElement.dataset.tema;
-  if (forcado) return forcado;
-  return matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro';
+  return document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro';
 }
 function alternarTema() {
   const novo = temaAtual() === 'escuro' ? 'claro' : 'escuro';
@@ -51,7 +50,7 @@ function mostrarApp(usuario) {
   desenharBotaoTema();
 
   const barra = h('header', { class: 'barra' }, h('div', { class: 'barra__in' },
-    marca(), h('div', { class: 'barra__esp' }),
+    marcaBarra(), h('div', { class: 'barra__esp' }),
     h('div', { class: 'usuario' }, h('div', { class: 'avatar' }, iniciais(usuario.nome)),
       h('div', { class: 'usuario__txt' }, h('div', { class: 'usuario__nome' }, usuario.nome),
         h('div', { class: 'usuario__papel', title: usuario.equipes.join(', ') }, diretoria ? 'Diretoria · visão geral' : 'Gestor · ' + usuario.equipes.join(', ')))),
@@ -66,7 +65,10 @@ function mostrarApp(usuario) {
     conteudo.append(atual === 'diretoria'
       ? painelDiretoria({ buscar: (forcar) => API.diretoria(forcar) })
       : painelSemanal({ buscar: (semana, forcar) => API.semanal(semana, forcar), usuario }),
-    h('p', { class: 'rodape' }, 'Dados lidos diretamente da planilha de bonificação · uso restrito, contém dados pessoais (LGPD)'));
+    h('footer', { class: 'rodape' }, logoCheia(),
+      h('div', { class: 'rodape__txt' },
+        h('span', {}, 'Horas extras conforme dados recebidos do Nexti, lidos da planilha de bonificação.'),
+        h('span', {}, 'Uso restrito · contém dados pessoais (LGPD)'))));
   }
 
   raiz.append(barra, conteudo);

@@ -1,10 +1,10 @@
 /* Gráficos em SVG puro (sem biblioteca). Cores vêm das classes do CSS, então
  * acompanham o tema claro/escuro automaticamente. */
-import { s, h, fmtInt, fmtPct } from './dom.js';
+import { s, h, fmtInt, fmtPct, fmtHM } from './dom.js';
 
 /** Barras verticais: quantas pessoas tiveram N dias com hora extra. */
 export function graficoDistribuicao(distribuicao, limite) {
-  const W = 520, H = 230, pe = 28, pd = 8, pt = 22, pb = 34;
+  const W = 520, H = 262, pe = 6, pd = 6, pt = 32, pb = 62;
   const max = Math.max(1, ...distribuicao.map((d) => d.qtd));
   const n = distribuicao.length;
   const slot = (W - pe - pd) / n, larg = Math.min(46, slot * 0.64);
@@ -14,44 +14,70 @@ export function graficoDistribuicao(distribuicao, limite) {
   });
   svg.append(s('line', { class: 'eixo', x1: pe, x2: W - pd, y1: H - pb, y2: H - pb }));
   distribuicao.forEach((d, i) => {
-    const x = pe + slot * i + (slot - larg) / 2;
+    const cx = pe + slot * i + slot / 2, x = cx - larg / 2;
     const alt = Math.round((H - pt - pb) * d.qtd / max);
     const dest = d.dias >= limite;
     svg.append(
       s('rect', { class: 'barra-g' + (dest ? ' barra-g--dest' : ''), x: x.toFixed(1), y: H - pb - alt, width: larg.toFixed(1), height: Math.max(alt, d.qtd ? 2 : 0), rx: 6 },
         s('title', {}, `${d.dias} dia(s): ${fmtInt(d.qtd)} colaborador(es)`)),
-      s('text', { class: 'valor', x: (x + larg / 2).toFixed(1), y: H - pb - alt - 6, 'text-anchor': 'middle' }, d.qtd ? fmtInt(d.qtd) : ''),
-      s('text', { x: (x + larg / 2).toFixed(1), y: H - 12, 'text-anchor': 'middle' }, String(d.dias))
+      s('text', { class: 'valor', x: cx.toFixed(1), y: H - pb - alt - 6, 'text-anchor': 'middle' }, d.qtd ? fmtInt(d.qtd) : ''),
+      s('text', { class: 'data', x: cx.toFixed(1), y: H - pb + 18, 'text-anchor': 'middle' }, String(d.dias))
     );
   });
-  svg.append(s('text', { x: pe, y: 12 }, 'colaboradores'));
+  svg.append(
+    s('text', { x: pe, y: 12 }, 'colaboradores'),
+    s('text', { class: 'dia-semana', x: (W / 2).toFixed(1), y: H - pb + 38, 'text-anchor': 'middle' }, 'dias com hora extra na semana'));
   const legenda = h('div', { class: 'legenda' },
     h('span', {}, h('i', { class: 'lg-dim' }), 'Menos de ' + limite + ' dias'),
-    h('span', {}, h('i', { class: 'lg-dest' }), limite + ' dias ou mais (Sim)'),
-    h('span', {}, 'Eixo: dias com hora extra na semana'));
+    h('span', {}, h('i', { class: 'lg-dest' }), limite + ' dias ou mais (Sim)'));
   return h('div', {}, svg, legenda);
 }
 
-/** Barras horizontais: % da equipe com 5+ dias, por gestor. */
-export function graficoEquipes(gestores, limite) {
-  const linhas = gestores.slice(0, 12);
-  const LH = Math.max(34, Math.min(46, Math.round(250 / Math.max(1, linhas.length)))), W = 520, pe = 150, pd = 74, pt = 4;
-  const H = pt + linhas.length * LH + 4;
-  const svg = s('svg', { class: 'grafico', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Percentual de cada equipe com ' + limite + ' dias ou mais de hora extra' });
-  const maxPct = Math.max(10, ...linhas.map((g) => g.pct));
-  linhas.forEach((g, i) => {
-    const y = pt + i * LH;
-    const larg = (W - pe - pd) * (g.pct / maxPct);
-    const nome = g.gestor.length > 20 ? g.gestor.slice(0, 19) + '…' : g.gestor;
+/** Barras verticais por DATA: quantos colaboradores tiveram hora extra em cada dia do período. */
+export function graficoPorData(datas, porDia) {
+  const n = datas.length;
+  const W = 520, H = 262, pe = 6, pd = 6, pt = 32, pb = 62;
+  const max = Math.max(1, ...porDia.map((d) => d.pessoas));
+  const slot = (W - pe - pd) / Math.max(1, n), larg = Math.min(46, slot * 0.62);
+  const svg = s('svg', {
+    class: 'grafico', viewBox: `0 0 ${W} ${H}`, role: 'img',
+    'aria-label': 'Quantidade de colaboradores com hora extra em cada data do período'
+  });
+  svg.append(s('line', { class: 'eixo', x1: pe, x2: W - pd, y1: H - pb, y2: H - pb }));
+  datas.forEach((dt, i) => {
+    const v = porDia[i] || { pessoas: 0, segundos: 0 };
+    const cx = pe + slot * i + slot / 2, x = cx - larg / 2;
+    const alt = Math.round((H - pt - pb) * v.pessoas / max);
+    const nomeDia = dt.dia ? dt.dia + ' ' + dt.data : dt.data;
     svg.append(
-      s('text', { x: pe - 10, y: y + LH / 2 + 4, 'text-anchor': 'end', class: 'valor' }, nome, s('title', {}, g.gestor)),
-      s('rect', { class: 'barra-g barra-g--fundo', x: pe, y: y + LH / 2 - 7, width: W - pe - pd, height: 14, rx: 7 }),
-      s('rect', { class: 'barra-g barra-g--dest', x: pe, y: y + LH / 2 - 7, width: Math.max(larg, g.pct ? 4 : 0).toFixed(1), height: 14, rx: 7 },
-        s('title', {}, `${g.gestor}: ${g.cincoMais} de ${g.colaboradores}`)),
-      s('text', { x: W - pd + 8, y: y + LH / 2 + 4, class: 'valor' }, `${fmtPct(g.pct, 1)}`)
+      s('rect', { class: 'barra-g barra-g--dest', x: x.toFixed(1), y: H - pb - alt, width: larg.toFixed(1), height: Math.max(alt, v.pessoas ? 2 : 0), rx: 6 },
+        s('title', {}, `${nomeDia}: ${fmtInt(v.pessoas)} colaborador(es) com hora extra · ${fmtHM(v.segundos)}h no dia`)),
+      s('text', { class: 'valor', x: cx.toFixed(1), y: H - pb - alt - 6, 'text-anchor': 'middle' }, fmtInt(v.pessoas)),
+      s('text', { class: 'data', x: cx.toFixed(1), y: H - pb + 18, 'text-anchor': 'middle' }, dt.data),
+      dt.dia ? s('text', { class: 'dia-semana' + (dt.fimDeSemana ? ' dia-semana--fds' : ''), x: cx.toFixed(1), y: H - pb + 33, 'text-anchor': 'middle' }, dt.dia) : null,
+      s('text', { class: 'horas', x: cx.toFixed(1), y: H - pb + 49, 'text-anchor': 'middle' }, fmtHM(v.segundos) + 'h')
     );
   });
-  return svg;
+  const legenda = h('div', { class: 'legenda' },
+    h('span', {}, h('i', { class: 'lg-dest' }), 'Colaboradores com pelo menos 1 hora extra no dia'),
+    h('span', {}, 'Abaixo de cada data: total de horas extras do dia'));
+  return h('div', {}, svg, legenda);
+}
+
+/** Ranking de equipes (barras em HTML), do maior para o menor % da equipe com N+ dias, em duas colunas.
+ *  As larguras são aplicadas depois (data-w) por CSSOM, porque a política de segurança não permite estilos escritos no HTML. */
+export function rankingEquipes(gestores) {
+  const linhas = gestores.slice().sort((a, b) => b.pct - a.pct || b.colaboradores - a.colaboradores || (a.gestor < b.gestor ? -1 : 1)).slice(0, 16);
+  const maxPct = Math.max(10, ...linhas.map((g) => g.pct));
+  const linha = (g) => h('div', { class: 'ranking__linha' },
+    h('div', { class: 'ranking__nome', title: g.gestor }, g.gestor,
+      h('small', {}, `${fmtInt(g.cincoMais)} de ${fmtInt(g.colaboradores)} colaboradores`)),
+    h('div', { class: 'barra-pct__trilho' }, h('div', { class: 'barra-pct__valor', 'data-w': (g.pct * 100 / maxPct).toFixed(1) })),
+    h('div', { class: 'ranking__valor num' }, fmtPct(g.pct, 1)));
+  const meio = Math.ceil(linhas.length / 2);
+  return h('div', { class: 'ranking' },
+    h('div', { class: 'ranking__col' }, ...linhas.slice(0, meio).map(linha)),
+    meio < linhas.length ? h('div', { class: 'ranking__col' }, ...linhas.slice(meio).map(linha)) : null);
 }
 
 /** Anel de percentual (0–100). */

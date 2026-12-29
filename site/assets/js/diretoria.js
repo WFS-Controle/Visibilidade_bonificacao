@@ -1,5 +1,5 @@
 /* Painel da Diretoria: status das entregas (termos assinados) por setor e turno. */
-import { h, icone, limpar, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
+import { h, icone, limpar, preencher, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
 import { anel } from './charts.js';
 
 const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -70,7 +70,7 @@ export function painelDiretoria({ buscar }) {
   function desenhar() {
     desenharTopo();
     const k = dados.kpis;
-    limpar(corpo).append(
+    preencher(corpo,
       faixaQualidade(dados),
       h('section', { class: 'grade-kpi', 'aria-label': 'Indicadores' },
         kpi('Termos assinados', `${fmtInt(k.assinados)}/${fmtInt(k.total)}`, 'colaboradores com termo assinado', 'check', 'ok',

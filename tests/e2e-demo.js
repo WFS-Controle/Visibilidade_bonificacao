@@ -21,7 +21,7 @@ if (!CHROME) { console.log('Chrome não encontrado (defina CHROME_PATH): pulando
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-e2e-'));
 fs.cpSync(path.join(__dirname, '..', 'site'), tmp, { recursive: true });
 fs.writeFileSync(path.join(tmp, 'config.js'), fs.readFileSync(path.join(tmp, 'config.js'), 'utf8').replace('DEMO_PERMITIDO: false', 'DEMO_PERMITIDO: true'));
-const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const servidor = http.createServer((req, res) => {
   const arq = path.join(tmp, decodeURIComponent(req.url.split('?')[0]).replace(/^\/+$/, '/index.html'));
   if (!arq.startsWith(tmp) || !fs.existsSync(arq) || fs.statSync(arq).isDirectory()) { res.writeHead(404); return res.end(); }
@@ -50,6 +50,7 @@ async function entrar(p, url, email, codigo) {
   p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) erros.push(m.text()); });
   p.on('pageerror', (e) => erros.push(e.message));
   await p.setViewport({ width: 1360, height: 900 });
+  await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);   // mesmo com o sistema em modo escuro, o padrão do painel é o claro
   try {
     // 1) código errado é recusado e continua na tela de código
     await entrar(p, url, 'diretoria@demo.exemplo', '00000000');
@@ -65,6 +66,51 @@ async function entrar(p, url, email, codigo) {
     await p.reload({ waitUntil: 'networkidle0' });
     await p.waitForSelector('.grade-kpi .kpi__valor');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.matriz').length), 0, 'a matriz do longo prazo não aparece');
+
+    // 2b) Aparência e melhorias de uso (Diretoria, painel semanal)
+    const logoOk = await p.evaluate(() => [...document.querySelectorAll('.barra img.logo-img--cheia')].every((i) => i.complete && i.naturalWidth > 0));
+    assert.ok(logoOk, 'a logo da WFS carrega na barra do topo');
+    assert.equal(await p.evaluate(() => document.documentElement.dataset.tema), 'claro', 'tema claro é o padrão');
+    assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(244, 245, 247)', 'fundo claro mesmo com o sistema em modo escuro');
+    const texto = await p.evaluate(() => document.body.innerText);
+    assert.ok(!/^\s*null\s*$/m.test(texto), 'nenhuma linha "null" na tela');
+    assert.match(texto, /dados recebidos do Nexti/i, 'aviso da fonte dos dados (Nexti)');
+    // gráfico por data: 7 datas reais (dd/mm), não os números 0–7
+    const datas = await p.evaluate(() => [...document.querySelectorAll('.grade-2 .card:first-child svg.grafico text.data')].map((e) => e.textContent));
+    assert.equal(datas.length, 7);
+    assert.ok(datas.every((d) => /^\d{2}\/\d{2}$/.test(d)), 'datas no formato dd/mm: ' + datas.join(','));
+    // colunas da tabela também mostram datas reais
+    const colunas = await p.evaluate(() => [...document.querySelectorAll('table.dados thead th .th-dia')].map((e) => e.firstChild.textContent));
+    assert.deepEqual(colunas, datas);
+    // aba Gestor: todas as listas suspensas começam FECHADAS
+    await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Gestor')).click());
+    await p.waitForSelector('details.grupo');
+    assert.ok(await p.evaluate(() => document.querySelectorAll('details.grupo').length) > 3, 'demo tem vários gestores');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('details.grupo[open]').length), 0, 'nenhuma lista aberta por padrão');
+    await p.evaluate(() => document.querySelector('details.grupo > summary').click());
+    assert.equal(await p.evaluate(() => document.querySelectorAll('details.grupo[open]').length), 1, 'abre só a que a pessoa clicou');
+    await p.evaluate(() => [...document.querySelectorAll('.grupos-ferr button')].find((b) => b.textContent.includes('Expandir')).click());
+    assert.equal(await p.evaluate(() => document.querySelectorAll('details.grupo:not([open])').length), 0, 'expandir todos');
+    await p.evaluate(() => [...document.querySelectorAll('.grupos-ferr button')].find((b) => b.textContent.includes('Recolher')).click());
+    assert.equal(await p.evaluate(() => document.querySelectorAll('details.grupo[open]').length), 0, 'recolher todos');
+    // filtro por gestor na aba Frequência
+    await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Frequência')).click());
+    await p.waitForSelector('select[aria-label="Filtrar por gestor"]');
+    const antes = await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent);
+    const opcao = await p.evaluate(() => { const o = document.querySelectorAll('select[aria-label="Filtrar por gestor"] option')[1]; return { v: o.value, t: o.textContent }; });
+    const qtdOpcao = Number(/\(([\d.]+)\)\s*$/.exec(opcao.t)[1].replace(/\./g, ''));
+    await p.select('select[aria-label="Filtrar por gestor"]', opcao.v);
+    await p.waitForSelector('.filtro-ativo');
+    assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), qtdOpcao, 'KPI acompanha o gestor filtrado');
+    assert.notEqual(antes, String(qtdOpcao));
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 0, 'ranking de equipes some quando há um gestor filtrado');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), Math.min(50, qtdOpcao), 'a tabela mostra só a equipe filtrada');
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Gestor'))), false, 'coluna Gestor some com o filtro');
+    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente a equipe de/);
+    await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
+    await p.waitForSelector('.grade-kpi');
+    assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), antes, 'limpar filtro volta ao total');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 1, 'ranking de equipes volta');
 
     // 3) Longo prazo LIGADO: Diretoria vê 2 abas, matriz e gaveta
     await entrar(p, urlLongo, 'diretoria@demo.exemplo', '12345678');

@@ -46,10 +46,17 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ```
 site/          Site estático (publicado no GitHub Pages)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (32), gerador de dados de demonstração e trava de publicação
+tests/         Testes automatizados (53), gerador de dados de demonstração e trava de publicação
 docs/          Guia de configuração, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
 ```
+
+### Identidade visual
+
+- O tema **claro** é o padrão (mesmo com o sistema em modo escuro); o escuro é opcional pelo botão do topo e fica guardado no navegador.
+- A cor da marca é o vermelho da logo WFS (`#EE2537`); as cores ficam nas variáveis do início de `site/assets/css/style.css`.
+- Logo e símbolo: `site/assets/img/logo-wfs.png` e `marca-wfs.png` (favicon: `site/favicon.png`). Para trocar a logo, substitua esses arquivos mantendo os nomes; o bloco da marca está em `site/assets/js/marca.js`.
+- Os dados de horas extras vêm do Nexti (lidos da planilha); o aviso aparece sob o título e no rodapé.
 
 ## Primeiros passos
 

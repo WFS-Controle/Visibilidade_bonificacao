@@ -1,6 +1,8 @@
 /* Painel semanal: KPIs, gráficos e tabelas (Frequência 5/7, Gestor 5+, Consolidado). */
-import { h, icone, limpar, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
-import { graficoDistribuicao, graficoEquipes, anel } from './charts.js';
+import { h, icone, limpar, preencher, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
+import { graficoDistribuicao, graficoPorData, rankingEquipes, anel } from './charts.js';
+import { resumir, filtrarPorGestor, listarGestores, datasDaSemana } from './calculos.js';
+import { logoCheia } from './marca.js';
 
 const POR_PAGINA = 50;
 
@@ -16,11 +18,35 @@ function classeCalor(seg) {
 
 export function painelSemanal({ buscar, usuario }) {
   const raiz = h('div', { class: 'painel-semanal' });
-  const est = { dados: null, aba: 'frequencia', filtro: 'todos', busca: '', ordem: { col: 'nd', dir: -1 }, pagina: 1, imprimindo: false };
+  const est = {
+    dados: null, aba: 'frequencia', filtro: 'todos', busca: '', ordem: { col: 'nd', dir: -1 }, pagina: 1, imprimindo: false,
+    gestor: 'todos',          // filtro por gestor ('todos' ou a chave do gestor)
+    datas: [],                // datas reais de cada coluna de dia
+    listaGestores: [],        // gestores presentes nos dados (para o seletor)
+    geral: null,              // indicadores sem filtro de gestor
+    resumo: null,             // indicadores do que está filtrado na tela
+    abertos: new Set()        // gestores com a lista aberta (por padrão todas ficam fechadas)
+  };
   let semanaAtual = null;
 
   const topo = h('div'), corpo = h('div');
+  const impressao = h('div', { class: 'cabeca-impressao' });   // cabeçalho que só aparece ao imprimir / salvar em PDF
+  const areaResumo = h('div');
   raiz.append(topo, corpo);
+
+  const nomeGestor = () => { const g = est.listaGestores.find((x) => x.chave === est.gestor); return g ? g.nome : ''; };
+  const filtrado = () => est.gestor !== 'todos';
+
+  function recalcular() {
+    const d = est.dados, nd = d.semana.dias.length;
+    est.geral = resumir(d.pessoas, d.limite, nd);
+    est.resumo = filtrado() ? resumir(filtrarPorGestor(d.pessoas, est.gestor), d.limite, nd) : est.geral;
+  }
+
+  function escolherGestor(chave) {
+    est.gestor = chave; est.pagina = 1;
+    recalcular(); atualizarResumo(); desenharTabela();
+  }
 
   /* ---------- carga ---------- */
   async function carregar(forcar) {
@@ -28,6 +54,10 @@ export function painelSemanal({ buscar, usuario }) {
     const r = await buscar(semanaAtual, forcar);
     if (!r.ok) { if (r.erro !== 'sessao_invalida') desenharErro(r.mensagem); return; }
     est.dados = r; semanaAtual = r.semana.id; est.pagina = 1;
+    est.datas = datasDaSemana(r.semana);
+    est.listaGestores = listarGestores(r.pessoas);
+    if (filtrado() && !est.listaGestores.some((g) => g.chave === est.gestor)) est.gestor = 'todos';
+    recalcular();
     desenharTudo();
   }
 
@@ -54,18 +84,28 @@ export function painelSemanal({ buscar, usuario }) {
       const b = e.currentTarget; b.classList.add('is-loading'); b.disabled = true;
       await carregar(true);
     } }, icone('refresh'), h('span', { class: 'rot' }, 'Atualizar'));
-    limpar(topo).append(h('div', { class: 'cabeca' },
+    preencher(topo, impressao, h('div', { class: 'cabeca' },
       h('div', {},
+        h('div', { class: 'cabeca__eyebrow' }, 'Acompanhamento de horas extras'),
         h('h1', {}, 'Bonificação semanal'),
         h('p', {}, usuario.perfil === 'DIRETORIA'
           ? 'Frequência de horas extras: quem fez hora extra em ' + d.limite + ' dos ' + d.semana.dias.length + ' dias da semana.'
-          : 'Sua equipe: ' + usuario.equipes.join(', ') + '.')),
+          : 'Sua equipe: ' + usuario.equipes.join(', ') + '.'),
+        h('p', { class: 'fonte', title: 'As horas extras exibidas neste painel são os dados recebidos do Nexti.' }, icone('info'), 'Horas extras conforme dados recebidos do Nexti')),
       h('div', { class: 'acoes' },
         h('span', { class: 'atualizado' }, h('span', { class: 'ponto' + (minutos > 30 ? ' ponto--velho' : '') }), 'Dados lidos às ' + fmtDataHora(d.lidoEm).split(' ')[1]),
         select, btnAtualizar,
         h('button', { class: 'btn', onclick: copiar }, icone('copy'), h('span', { class: 'rot' }, 'Copiar')),
         h('button', { class: 'btn', onclick: exportar }, icone('download'), h('span', { class: 'rot' }, 'Exportar CSV')),
         h('button', { class: 'btn btn--primary', onclick: imprimir }, icone('printer'), h('span', { class: 'rot' }, 'PDF / Imprimir')))));
+  }
+
+  function atualizarImpressao() {
+    const d = est.dados;
+    preencher(impressao, logoCheia(), h('div', { class: 'cabeca-impressao__txt' },
+      h('b', {}, 'Painel de Bonificação · Bonificação semanal'),
+      h('span', {}, 'Semana ' + d.semana.rotulo + (filtrado() ? ' · Equipe de ' + nomeGestor() : '')),
+      h('span', {}, 'Horas extras conforme dados recebidos do Nexti · gerado em ' + fmtDataHora(Date.now()))));
   }
 
   /* ---------- KPIs e gráficos ---------- */
@@ -77,34 +117,49 @@ export function painelSemanal({ buscar, usuario }) {
   }
 
   function desenharResumo() {
-    const d = est.dados, k = d.kpis;
-    const geral = usuario.perfil === 'DIRETORIA';
-    const nodes = [
+    const d = est.dados, k = est.resumo.kpis;
+    const escopo = filtrado() ? 'na equipe de ' + nomeGestor() : usuario.perfil === 'DIRETORIA' ? 'em toda a operação' : 'na sua equipe';
+    const nodes = [];
+    if (filtrado()) {
+      nodes.push(h('div', { class: 'filtro-ativo', role: 'status' }, icone('users'),
+        h('span', {}, 'Exibindo somente a equipe de ', h('b', {}, nomeGestor()), ' · ' + fmtInt(k.colaboradores) + ' colaboradores com hora extra'),
+        h('button', { class: 'btn btn--sm', type: 'button', onclick: () => escolherGestor('todos') }, icone('x', 'ico--sm'), 'Limpar filtro')));
+    }
+    nodes.push(
       h('section', { class: 'grade-kpi', 'aria-label': 'Indicadores' },
-        kpi('Colaboradores com hora extra', fmtInt(k.colaboradores), geral ? 'em toda a operação' : 'na sua equipe', 'users'),
+        kpi('Colaboradores com hora extra', fmtInt(k.colaboradores), escopo, 'users'),
         kpi(d.limite + '+ dias com HE (Sim)', fmtInt(k.cincoMais), fmtPct(k.pctCincoMais, 1) + ' do total', 'check', 'ok',
           h('div', { class: 'kpi__anel' }, anel(k.pctCincoMais), h('span', { class: 'num' }, fmtPct(k.pctCincoMais)))),
-        kpi('Abaixo de ' + d.limite + ' dias (Não)', fmtInt(k.menosCinco), fmtPct(100 - k.pctCincoMais, 1) + ' do total', 'alerta', 'warn'),
-        kpi('Horas extras na semana', fmtHM(k.horasTotal) + 'h', 'média de ' + fmtHM(k.horasMedia) + 'h por pessoa', 'clock'))
-    ];
-    const cardDist = h('div', { class: 'card' },
-      h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Distribuição por dias com hora extra'), h('div', { class: 'card__sub' }, 'Quantos colaboradores tiveram hora extra em 0, 1, 2… dias'))),
-      h('div', { class: 'card__corpo' }, graficoDistribuicao(d.distribuicao, d.limite)));
-    if (d.gestores.length > 1) {
-      nodes.push(h('section', { class: 'grade-2' }, cardDist,
+        kpi('Abaixo de ' + d.limite + ' dias (Não)', fmtInt(k.menosCinco), fmtPct(k.colaboradores ? 100 - k.pctCincoMais : 0, 1) + ' do total', 'alerta', 'warn'),
+        kpi('Horas extras na semana', fmtHM(k.horasTotal) + 'h', 'média de ' + fmtHM(k.horasMedia) + 'h por pessoa', 'clock', 'neutro')),
+      h('section', { class: 'grade-2' },
         h('div', { class: 'card' },
-          h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Equipes: % com ' + d.limite + '+ dias'), h('div', { class: 'card__sub' }, 'Percentual de cada equipe que atingiu a frequência'))),
-          h('div', { class: 'card__corpo' }, graficoEquipes(d.gestores, d.limite)))));
-    } else {
-      nodes.push(h('section', {}, cardDist));
+          h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Colaboradores com hora extra por dia'),
+            h('div', { class: 'card__sub' }, 'Cada barra é uma data do período ' + d.semana.rotulo))),
+          h('div', { class: 'card__corpo' }, graficoPorData(est.datas, est.resumo.porDia))),
+        h('div', { class: 'card' },
+          h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Dias com hora extra por colaborador'),
+            h('div', { class: 'card__sub' }, 'Quantos colaboradores tiveram hora extra em 0, 1, 2… dias da semana'))),
+          h('div', { class: 'card__corpo' }, graficoDistribuicao(est.resumo.distribuicao, d.limite)))));
+    if (!filtrado() && est.geral.gestores.length > 1) {
+      nodes.push(h('section', { class: 'bloco' }, h('div', { class: 'card' },
+        h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Equipes: % com ' + d.limite + '+ dias'),
+          h('div', { class: 'card__sub' }, 'Percentual de cada equipe que atingiu a frequência'))),
+        h('div', { class: 'card__corpo' }, rankingEquipes(est.geral.gestores)))));
     }
     return nodes;
+  }
+
+  function atualizarResumo() {
+    preencher(areaResumo, ...desenharResumo());
+    atualizarImpressao();
+    aplicarLarguras();
   }
 
   /* ---------- dados filtrados ---------- */
   function pessoasFiltradas() {
     const d = est.dados, q = norm(est.busca).trim();
-    let lista = d.pessoas;
+    let lista = filtrarPorGestor(d.pessoas, est.gestor);
     if (est.aba === 'gestor') lista = lista.filter((p) => p.ok);
     else if (est.filtro === 'sim') lista = lista.filter((p) => p.ok);
     else if (est.filtro === 'nao') lista = lista.filter((p) => !p.ok);
@@ -133,10 +188,17 @@ export function painelSemanal({ buscar, usuario }) {
     const d = est.dados;
     const abas = h('div', { class: 'abas', role: 'tablist' },
       ...[['frequencia', 'Frequência (' + d.limite + '/' + d.semana.dias.length + ' dias)'], ['gestor', 'Gestor (' + d.limite + '+ dias)'], ['consolidado', 'Consolidado por gestor']]
-        .filter(([id]) => id !== 'consolidado' || d.gestores.length > 0)
+        .filter(([id]) => id !== 'consolidado' || est.geral.gestores.length > 0)
         .map(([id, rot]) => h('button', { class: 'aba', role: 'tab', 'aria-selected': String(est.aba === id), onclick: () => { est.aba = id; est.pagina = 1; desenharSecaoTabela(); } }, rot)));
     limpar(secaoTabela).append(h('div', { class: 'ferramentas' }, abas), h('div', { id: 'area-tabela' }));
     desenharTabela();
+  }
+
+  function seletorGestor() {
+    if (est.listaGestores.length < 2) return null;
+    return h('select', { class: 'select select--filtro', 'aria-label': 'Filtrar por gestor', onchange: (e) => escolherGestor(e.target.value) },
+      h('option', { value: 'todos', selected: !filtrado() }, 'Todos os gestores (' + fmtInt(est.dados.pessoas.length) + ')'),
+      ...est.listaGestores.map((g) => h('option', { value: g.chave, selected: g.chave === est.gestor }, g.nome + ' (' + fmtInt(g.qtd) + ')')));
   }
 
   function ferramentasFiltro() {
@@ -144,7 +206,7 @@ export function painelSemanal({ buscar, usuario }) {
       h('input', { class: 'input input--busca', type: 'search', placeholder: 'Buscar nome, matrícula ou gestor', 'aria-label': 'Buscar', value: est.busca,
         oninput: (e) => { est.busca = e.target.value; est.pagina = 1; atualizarLista(); } }));
     const pil = (id, rot) => h('button', { class: 'pilula', 'aria-pressed': String(est.filtro === id), onclick: () => { est.filtro = id; est.pagina = 1; desenharTabela(); } }, rot);
-    return h('div', { class: 'ferramentas' }, busca,
+    return h('div', { class: 'ferramentas' }, busca, seletorGestor(),
       est.aba === 'frequencia' ? h('div', { class: 'pilulas', role: 'group', 'aria-label': 'Filtro de frequência' }, pil('todos', 'Todos'), pil('sim', 'Somente Sim'), pil('nao', 'Somente Não')) : null);
   }
 
@@ -183,9 +245,10 @@ export function painelSemanal({ buscar, usuario }) {
 
   function tabelaFrequencia(linhas, offset) {
     const d = est.dados;
-    const unico = d.gestores.length === 1;
+    const unico = est.listaGestores.length === 1 || filtrado();   // coluna Gestor sobra se só há uma equipe na tela
     const cab = h('tr', {}, h('th', {}, '#'), th('Matrícula', 'm'), th('Nome', 'n'), unico ? null : th('Gestor', 'g'),
-      ...d.semana.dias.map((dia, i) => th(dia, 'dia' + i, 'cen')), th('Dias', 'nd', 'cen'), th('Total', 't', 'dir'), h('th', { class: 'cen' }, 'Status'));
+      ...est.datas.map((x, i) => th(h('span', { class: 'th-dia', title: x.dia ? x.dia + ' ' + x.data : x.data }, x.data, x.dia ? h('small', {}, x.dia) : null), 'dia' + i, 'cen')),
+      th('Dias', 'nd', 'cen'), th('Total', 't', 'dir'), h('th', { class: 'cen' }, 'Status'));
     const corpoTab = linhas.map((p, i) => h('tr', {},
       h('td', { class: 'mut num' }, String(offset + i + 1)),
       h('td', { class: 'num' }, p.m),
@@ -198,24 +261,36 @@ export function painelSemanal({ buscar, usuario }) {
     return h('div', { class: 'tabela-cx' }, h('table', { class: 'dados' }, h('thead', {}, cab), h('tbody', {}, ...corpoTab)));
   }
 
+  /* Cada gestor é uma lista suspensa, FECHADA por padrão (abre só quem a pessoa abrir; ao imprimir, tudo aberto).
+   * Se só houver um gestor na tela, a lista já vem aberta, pois não há o que comparar nem rolar. */
   function listaPorGestor(lista) {
     const grupos = new Map();
     lista.forEach((p) => { if (!grupos.has(p.g)) grupos.set(p.g, []); grupos.get(p.g).push(p); });
     const ordenados = [...grupos.entries()].sort((a, b) => b[1].length - a[1].length);
-    return h('div', {}, ...ordenados.map(([g, ps], i) => h('details', { class: 'grupo', open: i < 3 || ordenados.length === 1 },
-      h('summary', {}, icone('chevron'), h('span', {}, g), h('span', { class: 'grupo__qtd num' }, fmtInt(ps.length) + ' colaborador(es) · ' + fmtHM(ps.reduce((s, p) => s + p.t, 0)) + 'h')),
+    const unico = ordenados.length === 1;
+    const itens = ordenados.map(([g, ps]) => h('details', { class: 'grupo', open: unico || est.imprimindo || est.abertos.has(g) },
+      h('summary', { onclick: (e) => {
+        const det = e.currentTarget.parentElement;
+        setTimeout(() => { if (est.imprimindo) return; if (det.open) est.abertos.add(g); else est.abertos.delete(g); }, 0);
+      } }, icone('chevron'), h('span', {}, g), h('span', { class: 'grupo__qtd num' }, fmtInt(ps.length) + ' colaborador(es) · ' + fmtHM(ps.reduce((s, p) => s + p.t, 0)) + 'h')),
       h('div', { class: 'tabela-cx' }, h('table', { class: 'dados' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Matrícula'), h('th', {}, 'Nome'), h('th', { class: 'cen' }, 'Dias'), h('th', { class: 'dir' }, 'Total'))),
         h('tbody', {}, ...ps.map((p) => h('tr', {}, h('td', { class: 'num' }, p.m), h('td', { class: 'nome' }, p.n),
-          h('td', { class: 'cen num' }, p.nd + '/' + p.d.length), h('td', { class: 'dir num' }, h('b', {}, fmtHM(p.t)))))))))));
+          h('td', { class: 'cen num' }, p.nd + '/' + p.d.length), h('td', { class: 'dir num' }, h('b', {}, fmtHM(p.t))))))))));
+    const barra = unico ? null : h('div', { class: 'grupos-ferr' },
+      h('span', {}, fmtInt(ordenados.length) + ' gestores · clique no nome para abrir a lista da equipe'),
+      h('span', { class: 'acoes' },
+        h('button', { class: 'btn btn--sm', type: 'button', onclick: () => { est.abertos = new Set(ordenados.map(([g]) => g)); atualizarLista(); } }, 'Expandir todos'),
+        h('button', { class: 'btn btn--sm', type: 'button', onclick: () => { est.abertos.clear(); atualizarLista(); } }, 'Recolher todos')));
+    return h('div', {}, barra, ...itens);
   }
 
   function tabelaConsolidado() {
-    const d = est.dados;
-    const tot = d.gestores.reduce((a, g) => ({ c: a.c + g.colaboradores, s: a.s + g.cincoMais, h: a.h + g.horas }), { c: 0, s: 0, h: 0 });
+    const d = est.dados, gestores = est.geral.gestores;
+    const tot = gestores.reduce((a, g) => ({ c: a.c + g.colaboradores, s: a.s + g.cincoMais, h: a.h + g.horas }), { c: 0, s: 0, h: 0 });
     return h('div', { class: 'tabela-cx' }, h('table', { class: 'dados' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Gestor'), h('th', { class: 'dir' }, 'Colaboradores'), h('th', { class: 'dir' }, d.limite + '+ dias (Sim)'), h('th', { class: 'dir' }, 'Abaixo (Não)'), h('th', {}, '% Sim'), h('th', { class: 'dir' }, 'Horas totais'))),
-      h('tbody', {}, ...d.gestores.map((g) => h('tr', {},
+      h('tbody', {}, ...gestores.map((g) => h('tr', {},
         h('td', { class: 'nome' }, g.gestor), h('td', { class: 'dir num' }, fmtInt(g.colaboradores)), h('td', { class: 'dir num' }, h('b', {}, fmtInt(g.cincoMais))),
         h('td', { class: 'dir num' }, fmtInt(g.colaboradores - g.cincoMais)),
         h('td', {}, h('div', { class: 'barra-pct' }, h('div', { class: 'barra-pct__trilho' }, h('div', { class: 'barra-pct__valor', 'data-w': g.pct })), h('span', { class: 'num' }, fmtPct(g.pct, 1)))),
@@ -239,11 +314,11 @@ export function painelSemanal({ buscar, usuario }) {
     const d = est.dados;
     if (est.aba === 'consolidado') {
       return { nome: 'consolidado-por-gestor', cab: ['Gestor', 'Colaboradores', d.limite + '+ dias (Sim)', 'Abaixo (Não)', '% Sim', 'Horas totais'],
-        linhas: d.gestores.map((g) => [g.gestor, g.colaboradores, g.cincoMais, g.colaboradores - g.cincoMais, String(g.pct).replace('.', ',') + '%', fmtHM(g.horas)]) };
+        linhas: est.geral.gestores.map((g) => [g.gestor, g.colaboradores, g.cincoMais, g.colaboradores - g.cincoMais, String(g.pct).replace('.', ',') + '%', fmtHM(g.horas)]) };
     }
     const lista = pessoasFiltradas();
     return { nome: est.aba === 'gestor' ? 'gestor-5mais-dias' : 'frequencia',
-      cab: ['Matrícula', 'Nome', 'Gestor', ...d.semana.dias, 'Dias com HE', 'Total', 'Status'],
+      cab: ['Matrícula', 'Nome', 'Gestor', ...est.datas.map((x) => (x.dia ? x.data + ' ' + x.dia : x.data)), 'Dias com HE', 'Total', 'Status'],
       linhas: lista.map((p) => [p.m, p.n, p.g, ...p.d.map((s) => (s ? fmtHM(s) : '-')), p.nd, fmtHM(p.t), p.ok ? 'Sim' : 'Não']) };
   }
   async function copiar() {
@@ -252,7 +327,8 @@ export function painelSemanal({ buscar, usuario }) {
   }
   function exportar() {
     const m = matrizAtual();
-    baixarCsv(`bonificacao-semanal_${est.dados.semana.rotulo.replace(/[^\d]+/g, '-')}_${m.nome}.csv`, paraCsv(m.cab, m.linhas));
+    const sufixo = filtrado() && est.aba !== 'consolidado' ? '_' + est.gestor.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
+    baixarCsv(`bonificacao-semanal_${est.dados.semana.rotulo.replace(/[^\d]+/g, '-')}_${m.nome}${sufixo}.csv`, paraCsv(m.cab, m.linhas));
   }
   function imprimir() { window.print(); }
   window.addEventListener('beforeprint', () => { if (!raiz.isConnected) return; est.imprimindo = true; if (areaLista) atualizarLista(); });
@@ -260,7 +336,8 @@ export function painelSemanal({ buscar, usuario }) {
 
   function desenharTudo() {
     desenharTopo();
-    limpar(corpo).append(faixaQualidade(est.dados), ...desenharResumo(), secaoTabela);
+    preencher(corpo, faixaQualidade(est.dados), areaResumo, secaoTabela);   // faixaQualidade vem nula quando não há aviso
+    atualizarResumo();
     desenharSecaoTabela();
     aplicarLarguras();
   }
