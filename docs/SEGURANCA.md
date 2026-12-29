@@ -32,8 +32,10 @@ Todos esses pontos têm teste automatizado (`npm test`) — inclusive verificand
 4. **O cache de contadores é "melhor esforço"** (serviço de cache do Google): em casos raros um contador pode ser zerado antes da hora.
 5. **Dependência da conta dona do script.** A API roda como essa conta (lê as planilhas e envia os e-mails).
    Se ela perder o acesso, o painel para. Use uma conta estável da área e ative a verificação em duas etapas nela.
-6. **GitHub Pages é público.** Qualquer pessoa abre a tela de login, mas ela não contém dados.
+6. **O site (GitHub Pages ou Cloudflare Workers) é público.** Qualquer pessoa abre a tela de login, mas ela não contém dados.
    O repositório pode ser privado se o plano da organização permitir Pages privado; não há segredo no código.
+   No Cloudflare (`docs/CLOUDFLARE.md`) o site sai com cabeçalhos de segurança reais (`site/_headers`), inclusive
+   `frame-ancestors 'none'`, que impede abrir o painel dentro de outro site.
 
 ## LGPD (pontos para alinhar com jurídico/TI)
 

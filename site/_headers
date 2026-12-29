@@ -1,0 +1,12 @@
+# Cabeçalhos de segurança do Cloudflare Workers (o GitHub Pages ignora este arquivo).
+# A política de segurança (CSP) é a mesma da tag <meta> do index.html, com o acréscimo de
+# frame-ancestors, que só funciona como cabeçalho: impede abrir o painel dentro de outro site.
+# O cache continua o padrão do Workers (revalida a cada acesso), então toda atualização aparece na hora.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000
+  X-Robots-Tag: noindex, nofollow

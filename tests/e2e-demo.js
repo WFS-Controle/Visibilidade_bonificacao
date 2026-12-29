@@ -41,8 +41,10 @@ async function entrar(p, url, email, codigo) {
 }
 
 (async () => {
-  await new Promise((r) => servidor.listen(0, r));
-  const url = `http://localhost:${servidor.address().port}/?demo`;
+  // E2E_URL (opcional): testa um servidor já em pé (ex.: `wrangler dev` com os cabeçalhos do Cloudflare) em vez do servidor local.
+  const externa = process.env.E2E_URL ? process.env.E2E_URL.replace(/\/+$/, '') : null;
+  if (!externa) await new Promise((r) => servidor.listen(0, r));
+  const url = (externa || `http://localhost:${servidor.address().port}`) + '/?demo';
   const urlLongo = url + '&longo'; // liga o painel de longo prazo na demonstração
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const p = await b.newPage();
@@ -191,6 +193,6 @@ async function entrar(p, url, email, codigo) {
     assert.deepEqual(erros, []);
     console.log('✔ e2e ok: login, perfis, matriz, gaveta, sair, sem erros de console/CSP');
   } finally {
-    await b.close(); servidor.close(); fs.rmSync(tmp, { recursive: true, force: true });
+    await b.close(); if (!externa) servidor.close(); fs.rmSync(tmp, { recursive: true, force: true });
   }
 })().catch((e) => { console.error('✖ e2e falhou:', e.message); process.exit(1); });

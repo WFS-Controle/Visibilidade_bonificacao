@@ -1,0 +1,15 @@
+{
+  // Painel de Bonificação · hospedagem no Cloudflare Workers.
+  // São só arquivos estáticos (pasta site/): não existe código de servidor aqui. O backend continua
+  // sendo a API em Google Apps Script (endereço em site/config.js) e o login por código de e-mail
+  // não muda. Guia passo a passo: docs/CLOUDFLARE.md
+  //
+  // O "name" precisa ser IGUAL ao nome do projeto criado no painel da Cloudflare.
+  "name": "painel-bonificacao",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "directory": "./site",
+    // Endereço inexistente mostra site/404.html (como no GitHub Pages).
+    "not_found_handling": "404-page"
+  }
+}

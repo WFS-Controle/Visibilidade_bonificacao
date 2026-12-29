@@ -15,7 +15,7 @@ acesso individual por e-mail e cada gestor vendo só a própria equipe.
  Colab (rotina de HE)  ──grava──►  Planilha de bonificação (Google Sheets)
                                             │  lê (somente leitura)
                                             ▼
-   Gestor/Diretoria ──► Site (GitHub Pages) ──► API (Google Apps Script)
+   Gestor/Diretoria ──► Site (GitHub Pages ou Cloudflare Workers) ──► API (Google Apps Script)
         │                  só HTML/CSS/JS          • valida o código enviado por e-mail
         │                  nenhum dado guardado    • confere a lista de acessos
         └── e-mail com código de 8 dígitos ◄────── • devolve só o que o perfil pode ver
@@ -44,12 +44,19 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ## Estrutura
 
 ```
-site/          Site estático (publicado no GitHub Pages)
+site/          Site estático (publicado no GitHub Pages e, opcionalmente, no Cloudflare Workers)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (59), gerador de dados de demonstração e trava de publicação
-docs/          Guia de configuração, segurança e modelo da lista de acessos
+tests/         Testes automatizados (63), gerador de dados de demonstração e trava de publicação
+docs/          Guia de configuração, guia do Cloudflare, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
+wrangler.jsonc Configuração do Cloudflare Workers (só arquivos estáticos da pasta site/)
 ```
+
+### Hospedagem no Cloudflare Workers (opcional)
+
+O repositório já está pronto para o Cloudflare: `wrangler.jsonc` (aponta para `site/`), `site/_headers` (cabeçalhos de
+segurança) e `site/.assetsignore` (a demonstração não sobe). Nada muda no site, no login nem na API; o GitHub Pages
+continua funcionando em paralelo. Passo a passo: [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md).
 
 ### Identidade visual
 

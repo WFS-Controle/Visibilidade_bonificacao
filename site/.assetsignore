@@ -1,0 +1,4 @@
+# Arquivos que NÃO sobem para o Cloudflare (o mesmo que o GitHub Pages já deixa de fora no pacote publicado).
+# A demonstração com dados fictícios fica só no repositório.
+demo/
+assets/js/demo.js
