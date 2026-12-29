@@ -81,7 +81,7 @@ Você vai usar **a conta Google que é dona das planilhas** (ela também envia o
 
 | Sintoma | O que verificar |
 |---|---|
-| *Não chegou o código* | Caixa de spam; e-mail está em `ACESSOS` e ativo; limite de 3 códigos por hora; cota diária de envio (≈100/dia em Gmail comum, ≈1.500 em Workspace). |
+| *Não chegou o código* | Caixa de spam; e-mail está em `ACESSOS` e ativo; cota diária de envio (≈100/dia em Gmail comum, ≈1.500 em Workspace). Se o site avisar que foram pedidos "códigos demais nesta hora", o limite é de 5 pedidos por hora por e-mail (a hora recomeça a cada pedido aceito; ajuste em `CONFIG.PEDIDOS_MAX_POR_HORA`); use o código mais recente (vale 10 min) ou espere. Cada pedido conta, inclusive o de um e-mail que ainda não estava na lista. A aba `LOG_ACESSOS` mostra o resultado de cada pedido (`ENVIADO`, `NAO_AUTORIZADO`, `LIMITE_EMAIL`...). |
 | *Sessão expirou* | Normal após 12 h, ou depois de `revogarSessoes`. Entre de novo. |
 | *"A resposta demorou demais"* | A primeira leitura de uma planilha grande pode levar alguns segundos. Clique em **Atualizar**. |
 | *Erro ao carregar os dados* | No Apps Script, abra **Execuções** e veja a mensagem. Causa comum: cabeçalho de coluna alterado na planilha. |

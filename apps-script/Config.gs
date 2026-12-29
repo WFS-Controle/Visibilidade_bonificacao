@@ -28,7 +28,7 @@ var INSTALACAO = {
 };
 
 var CONFIG = {
-  VERSAO: '1.1.0',
+  VERSAO: '1.2.0',
   NOME_SISTEMA: 'Painel de Bonificação',
   FUSO: 'America/Sao_Paulo',
 
@@ -56,7 +56,7 @@ var CONFIG = {
   CODIGO_DIGITOS: 8,
   CODIGO_VALIDADE_S: 600,          // 10 minutos
   CODIGO_MAX_TENTATIVAS: 5,        // erros por código antes de invalidá-lo
-  PEDIDOS_MAX_POR_HORA: 3,         // códigos por e-mail por hora
+  PEDIDOS_MAX_POR_HORA: 5,         // pedidos de código por e-mail por hora (a janela recomeça a cada pedido aceito)
   PEDIDOS_MAX_GLOBAL_POR_HORA: 60, // proteção da cota diária de e-mails
   FALHAS_MAX_ANTES_BLOQUEIO: 3,    // códigos esgotados na hora => bloqueia o e-mail
   BLOQUEIO_S: 3600,                // 1 hora

@@ -33,7 +33,7 @@ Não há token do GitHub no Colab nem credencial extra: a API lê a planilha com
 ## Segurança em resumo
 
 - Quem tem o link **não vê nada** sem um código enviado ao e-mail cadastrado (8 dígitos, 10 min, uso único).
-- Limites de pedidos e de tentativas, com bloqueio temporário; resposta igual para e-mail autorizado ou não.
+- Limites de pedidos (5 por hora por e-mail, 60 por hora no total) e de tentativas, com bloqueio temporário; resposta igual para e-mail autorizado ou não, inclusive o aviso de limite de pedidos.
 - Sessão de 12 h assinada no servidor. **Tirar o e-mail da lista derruba o acesso na hora.**
 - Gestor recebe **apenas os dados da própria equipe** (o filtro é feito no servidor, não no navegador).
 - Registro de acessos (log) na planilha de acessos; nenhum código ou token é gravado.
@@ -46,7 +46,7 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ```
 site/          Site estático (publicado no GitHub Pages e, opcionalmente, no Cloudflare Workers)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (63), gerador de dados de demonstração e trava de publicação
+tests/         Testes automatizados (64), gerador de dados de demonstração e trava de publicação
 docs/          Guia de configuração, guia do Cloudflare, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
 wrangler.jsonc Configuração do Cloudflare Workers (só arquivos estáticos da pasta site/)

@@ -326,10 +326,32 @@ test('3 códigos esgotados na mesma hora bloqueiam o e-mail por 1 hora', () => {
   assert.equal(a.contadores.mailsEnviados, antes + 1, 'após 1 h volta ao normal');
 });
 
-test('limite de 3 pedidos por hora por e-mail', () => {
+test('limite de 5 pedidos por hora por e-mail, com mensagem clara e igual para qualquer e-mail', () => {
   const a = novo();
-  for (let i = 0; i < 6; i++) a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
-  assert.equal(a.contadores.mailsEnviados, 3);
+  const resp = [];
+  for (let i = 0; i < 7; i++) resp.push(a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' }));
+  assert.equal(a.contadores.mailsEnviados, 5, 'só 5 e-mails por hora');
+  assert.ok(resp.slice(0, 5).every((r) => r.ok), 'os 5 primeiros pedidos são aceitos');
+  assert.ok(resp.slice(5).every((r) => r.ok === false && r.erro === 'muitos_pedidos'), 'a partir do 6º o site recebe um aviso');
+  assert.match(resp[5].mensagem, /códigos demais/);
+  // e-mail que não está na lista recebe exatamente a mesma resposta no limite: não revela quem é autorizado
+  const b = novo();
+  const ruim = [];
+  for (let i = 0; i < 6; i++) ruim.push(b.post({ acao: 'pedirCodigo', email: 'intruso@exemplo.com' }));
+  assert.deepEqual(ruim[5], resp[5]);
+  assert.equal(b.contadores.mailsEnviados, 0);
+  // depois de 1 h sem novos pedidos aceitos o limite zera
+  a.avancar(3601 * 1000);
+  assert.equal(a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' }).ok, true);
+  assert.equal(a.contadores.mailsEnviados, 6);
+});
+
+test('15 pessoas pedindo código na mesma hora (2 pedidos cada) não esbarram em nenhum limite', () => {
+  const a = novo();
+  const emails = Array.from({ length: 15 }, (_, i) => 'gestor' + i + '@exemplo.com');
+  assert.ok(a.ctx.CONFIG.PEDIDOS_MAX_GLOBAL_POR_HORA >= emails.length * 2);
+  for (const e of emails) { a.post({ acao: 'pedirCodigo', email: e }); a.post({ acao: 'pedirCodigo', email: e }); }
+  assert.equal(a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' }).ok, true, 'o 31º pedido da hora ainda é aceito');
 });
 
 test('limite global de pedidos protege a cota de e-mail', () => {
@@ -337,8 +359,9 @@ test('limite global de pedidos protege a cota de e-mail', () => {
   a.ctx.CONFIG.PEDIDOS_MAX_GLOBAL_POR_HORA = 2;
   a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
   a.post({ acao: 'pedirCodigo', email: 'ana@exemplo.com' });
-  a.post({ acao: 'pedirCodigo', email: 'duas@exemplo.com' });
+  const r = a.post({ acao: 'pedirCodigo', email: 'duas@exemplo.com' });
   assert.equal(a.contadores.mailsEnviados, 2);
+  assert.equal(r.erro, 'muitos_pedidos');
 });
 
 test('sem cota de e-mail: não envia e responde igual', () => {

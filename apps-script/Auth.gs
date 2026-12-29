@@ -16,6 +16,11 @@
 var MSG_CODIGO_ENVIADO =
   'Se este e-mail estiver autorizado, enviamos um código de acesso. Ele vale por 10 minutos.';
 
+// Mostrada quando o limite de pedidos por hora é atingido. O contador vale para QUALQUER e-mail (autorizado
+// ou não) e é conferido antes da lista de acessos, então esta mensagem não revela quem está autorizado.
+var MSG_MUITOS_PEDIDOS =
+  'Foram pedidos códigos demais nesta hora. Use o código mais recente que chegou ao seu e-mail (vale 10 minutos) ou tente de novo mais tarde.';
+
 // ---------- lista de acessos ----------
 /**
  * Planilha de acessos, aba ACESSOS. Colunas (pelo nome do cabeçalho):
@@ -228,10 +233,12 @@ function pedirCodigo_(emailBruto) {
 
   if (cache.get('bloq:' + id)) { registrarLog_(email, 'PEDIR_CODIGO', 'BLOQUEADO'); return resposta; }
   if (!contarEIncrementar_('ped:' + id, CONFIG.PEDIDOS_MAX_POR_HORA, 3600)) {
-    registrarLog_(email, 'PEDIR_CODIGO', 'LIMITE_EMAIL'); return resposta;
+    registrarLog_(email, 'PEDIR_CODIGO', 'LIMITE_EMAIL');
+    return { ok: false, erro: 'muitos_pedidos', mensagem: MSG_MUITOS_PEDIDOS };
   }
   if (!contarEIncrementar_('ped:global', CONFIG.PEDIDOS_MAX_GLOBAL_POR_HORA, 3600)) {
-    registrarLog_(email, 'PEDIR_CODIGO', 'LIMITE_GLOBAL'); return resposta;
+    registrarLog_(email, 'PEDIR_CODIGO', 'LIMITE_GLOBAL');
+    return { ok: false, erro: 'muitos_pedidos', mensagem: MSG_MUITOS_PEDIDOS };
   }
 
   var acesso = buscarAcesso_(email);
