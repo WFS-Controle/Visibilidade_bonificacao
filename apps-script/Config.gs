@@ -28,7 +28,7 @@ var INSTALACAO = {
 };
 
 var CONFIG = {
-  VERSAO: '1.2.0',
+  VERSAO: '1.2.1',
   NOME_SISTEMA: 'Painel de Bonificação',
   FUSO: 'America/Sao_Paulo',
 

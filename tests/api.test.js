@@ -41,7 +41,7 @@ function novo(opcoes) {
 }
 
 const codigoDoUltimoEmail = (amb) => {
-  const m = /Seu código de acesso: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].subject);
+  const m = /Código de confirmação: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].body);
   return m[1] + m[2];
 };
 
@@ -269,14 +269,18 @@ test('e-mail com caixa/espacos diferentes é reconhecido', () => {
   assert.equal(a.contadores.mailsEnviados, 1);
 });
 
-test('e-mail do código: 8 dígitos, sem link, sem o código no log', () => {
+test('e-mail do código: 8 dígitos no corpo (não no assunto), sem link, sem o código no log', () => {
   const a = novo();
   a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
   const m = a.saidaEmails[0];
-  assert.match(m.subject, /^Seu código de acesso: \d{4}-\d{4}$/);
+  const codigo = codigoDoUltimoEmail(a);
+  assert.equal(codigo.length, 8);
+  assert.match(m.subject, /^Painel de Bonificação: confirmação de acesso \(\d{2}:\d{2}\)$/);
+  assert.ok(!m.subject.includes(codigo.slice(0, 4)) && !/\d{4}-?\d{4}/.test(m.subject), 'o assunto não leva o código');
+  assert.ok(m.body.includes(codigo.slice(0, 4) + '-' + codigo.slice(4)), 'código formatado no texto');
+  assert.ok(m.htmlBody.includes(codigo.slice(0, 4) + '-' + codigo.slice(4)), 'código formatado no HTML');
   assert.ok(!/https?:\/\//.test(m.body + m.htmlBody), 'sem links no e-mail');
   assert.equal(m.name, 'Painel de Bonificação');
-  assert.equal(codigoDoUltimoEmail(a).length, 8);
 });
 
 test('login completo e uso único do código', () => {

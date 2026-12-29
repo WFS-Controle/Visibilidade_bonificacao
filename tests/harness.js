@@ -53,11 +53,12 @@ function criarAmbiente(opcoes = {}) {
     formatDate: (d, fuso, formato) => {
       // O Apps Script real lança erro com fuso indefinido; o teste precisa pegar isso.
       if (typeof fuso !== 'string' || !/^[A-Za-z_]+\/[A-Za-z_]+$/.test(fuso)) throw new Error('Fuso inválido: ' + fuso);
-      if (formato !== 'dd/MM/yyyy HH:mm:ss') throw new Error('Formato não simulado: ' + formato);
+      if (formato !== 'dd/MM/yyyy HH:mm:ss' && formato !== 'HH:mm') throw new Error('Formato não simulado: ' + formato);
       const p = new Intl.DateTimeFormat('pt-BR', {
         timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric',
         hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
       }).formatToParts(d).reduce((o, x) => (o[x.type] = x.value, o), {});
+      if (formato === 'HH:mm') return `${p.hour}:${p.minute}`;
       return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
     },
     sleep: () => { contadores.sleep++; }

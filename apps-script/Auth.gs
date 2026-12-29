@@ -265,20 +265,32 @@ function enviarEmailCodigo_(acesso, codigo) {
   var formatado = codigo.substr(0, meio) + '-' + codigo.substr(meio);
   var min = Math.round(CONFIG.CODIGO_VALIDADE_S / 60);
   var primeiroNome = String(acesso.nome).split(' ')[0];
+  var hora = Utilities.formatDate(new Date(), CONFIG.FUSO, 'HH:mm');
+  // O assunto NÃO leva o código e muda a cada pedido: assunto com código, repetido várias
+  // vezes por um remetente externo, é o padrão que filtros de e-mail corporativos tratam
+  // como golpe. O código vai só no corpo da mensagem.
+  var assunto = CONFIG.NOME_SISTEMA + ': confirmação de acesso (' + hora + ')';
   var texto = 'Olá, ' + primeiroNome + '!\n\n' +
-    'Seu código de acesso ao ' + CONFIG.NOME_SISTEMA + ' é:\n\n    ' + formatado + '\n\n' +
-    'Ele vale por ' + min + ' minutos e só pode ser usado uma vez.\n' +
-    'Se você não pediu este código, ignore esta mensagem e não o repasse a ninguém.';
-  var html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;color:#0f172a">' +
+    'Recebemos às ' + hora + ' (horário de Brasília) um pedido de acesso ao ' + CONFIG.NOME_SISTEMA +
+    ' para este e-mail.\n\n' +
+    'Código de confirmação: ' + formatado + '\n\n' +
+    'Digite esse código na tela do painel. Ele vale por ' + min + ' minutos e só pode ser usado uma vez.\n\n' +
+    'Se não foi você, ignore esta mensagem: nenhuma ação é necessária. Não compartilhe o código com ninguém.\n\n' +
+    'Mensagem automática do ' + CONFIG.NOME_SISTEMA + '. Não é preciso responder.';
+  var html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;color:#0f172a;line-height:1.5">' +
     '<p>Olá, ' + escaparHtml_(primeiroNome) + '!</p>' +
-    '<p>Seu código de acesso ao <b>' + CONFIG.NOME_SISTEMA + '</b> é:</p>' +
-    '<p style="font-size:30px;letter-spacing:4px;font-weight:700;background:#f1f5f9;border-radius:10px;padding:14px 18px;display:inline-block;margin:6px 0">' +
+    '<p>Recebemos às ' + hora + ' (horário de Brasília) um pedido de acesso ao <b>' + CONFIG.NOME_SISTEMA +
+    '</b> para este e-mail.</p>' +
+    '<p>Código de confirmação:</p>' +
+    '<p style="font-size:26px;letter-spacing:3px;font-weight:700;font-family:Consolas,Menlo,monospace;margin:4px 0 14px">' +
     formatado + '</p>' +
-    '<p>Ele vale por ' + min + ' minutos e só pode ser usado uma vez.</p>' +
-    '<p style="color:#64748b;font-size:13px">Se você não pediu este código, ignore esta mensagem e não o repasse a ninguém.</p></div>';
+    '<p>Digite esse código na tela do painel. Ele vale por ' + min + ' minutos e só pode ser usado uma vez.</p>' +
+    '<p style="color:#64748b;font-size:13px">Se não foi você, ignore esta mensagem: nenhuma ação é necessária. ' +
+    'Não compartilhe o código com ninguém.</p>' +
+    '<p style="color:#94a3b8;font-size:12px">Mensagem automática do ' + CONFIG.NOME_SISTEMA + '. Não é preciso responder.</p></div>';
   MailApp.sendEmail({
     to: acesso.email,
-    subject: 'Seu código de acesso: ' + formatado,
+    subject: assunto,
     body: texto,
     htmlBody: html,
     name: CONFIG.NOME_SISTEMA
