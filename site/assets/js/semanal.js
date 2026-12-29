@@ -1,7 +1,7 @@
 /* Painel semanal: KPIs, gráficos e tabelas (Frequência 5/7, Gestor 5+, Consolidado). */
 import { h, icone, limpar, preencher, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
-import { graficoDistribuicao, graficoPorData, rankingEquipes, anel } from './charts.js';
-import { resumir, filtrarPorGestor, listarGestores, datasDaSemana } from './calculos.js';
+import { graficoFaixas, graficoPorData, rankingEquipes, anel } from './charts.js';
+import { resumir, filtrarPorGestor, listarGestores, datasDaSemana, faixasDeHoras } from './calculos.js';
 import { logoCheia } from './marca.js';
 
 const POR_PAGINA = 50;
@@ -25,7 +25,8 @@ export function painelSemanal({ buscar, usuario }) {
     listaGestores: [],        // gestores presentes nos dados (para o seletor)
     geral: null,              // indicadores sem filtro de gestor
     resumo: null,             // indicadores do que está filtrado na tela
-    abertos: new Set()        // gestores com a lista aberta (por padrão todas ficam fechadas)
+    abertos: new Set(),       // gestores com a lista aberta (por padrão todas ficam fechadas)
+    modoFaixas: 'semana'      // gráfico de faixas de horas: 'semana' (total do colaborador) ou 'dia'
   };
   let semanaAtual = null;
 
@@ -137,10 +138,7 @@ export function painelSemanal({ buscar, usuario }) {
           h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Colaboradores com hora extra por dia'),
             h('div', { class: 'card__sub' }, 'Cada barra é uma data do período ' + d.semana.rotulo))),
           h('div', { class: 'card__corpo' }, graficoPorData(est.datas, est.resumo.porDia))),
-        h('div', { class: 'card' },
-          h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Dias com hora extra por colaborador'),
-            h('div', { class: 'card__sub' }, 'Quantos colaboradores tiveram hora extra em 0, 1, 2… dias da semana'))),
-          h('div', { class: 'card__corpo' }, graficoDistribuicao(est.resumo.distribuicao, d.limite)))));
+        cardFaixas()));
     if (!filtrado() && est.geral.gestores.length > 1) {
       nodes.push(h('section', { class: 'bloco' }, h('div', { class: 'card' },
         h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Equipes: % com ' + d.limite + '+ dias'),
@@ -148,6 +146,24 @@ export function painelSemanal({ buscar, usuario }) {
         h('div', { class: 'card__corpo' }, rankingEquipes(est.geral.gestores)))));
     }
     return nodes;
+  }
+
+  /* Faixas de horas extras: responde "quantas pessoas fazem pouca, média ou muita hora extra" e
+   * "onde as horas se concentram". Chave para ver o total da semana de cada pessoa ou a duração por dia. */
+  function cardFaixas() {
+    const dia = est.modoFaixas === 'dia';
+    const dados = faixasDeHoras(filtrarPorGestor(est.dados.pessoas, est.gestor), est.modoFaixas);
+    const escolher = (modo) => { est.modoFaixas = modo; atualizarResumo(); };
+    const pil = (modo, rot) => h('button', { class: 'pilula', type: 'button', 'aria-pressed': String(est.modoFaixas === modo), onclick: () => escolher(modo) }, rot);
+    return h('div', { class: 'card' },
+      h('div', { class: 'card__topo' },
+        h('div', {},
+          h('div', { class: 'card__titulo' }, dia ? 'Duração da hora extra em cada dia' : 'Horas extras por colaborador'),
+          h('div', { class: 'card__sub' }, dia
+            ? 'Cada registro é um colaborador em um dia · ' + fmtInt(dados.total) + ' registros na semana'
+            : 'Quantos colaboradores fizeram cada faixa de horas na semana')),
+        h('div', { class: 'pilulas', role: 'group', 'aria-label': 'Forma de agrupar' }, pil('semana', 'Na semana'), pil('dia', 'Por dia'))),
+      h('div', { class: 'card__corpo' }, graficoFaixas(dados)));
   }
 
   function atualizarResumo() {

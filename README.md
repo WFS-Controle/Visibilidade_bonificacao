@@ -46,7 +46,7 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ```
 site/          Site estático (publicado no GitHub Pages)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (53), gerador de dados de demonstração e trava de publicação
+tests/         Testes automatizados (57), gerador de dados de demonstração e trava de publicação
 docs/          Guia de configuração, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
 ```

@@ -82,6 +82,16 @@ async function entrar(p, url, email, codigo) {
     // colunas da tabela também mostram datas reais
     const colunas = await p.evaluate(() => [...document.querySelectorAll('table.dados thead th .th-dia')].map((e) => e.firstChild.textContent));
     assert.deepEqual(colunas, datas);
+    // faixas de horas extras (no lugar do antigo gráfico de 0–7 dias): 7 faixas na semana, 6 por dia
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.faixas__linha').length), 7);
+    const somaFaixas = await p.evaluate(() => [...document.querySelectorAll('.faixas__linha b')].reduce((s, b) => s + Number(b.textContent.replace(/\./g, '')), 0));
+    assert.equal(somaFaixas, await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), 'faixas somam o total de colaboradores');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.faixas__fato, .fato').length), 3);
+    await p.evaluate(() => [...document.querySelectorAll('.pilula')].find((b) => b.textContent === 'Por dia').click());
+    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 6);
+    assert.match(await p.evaluate(() => document.querySelector('.grade-2 .card:nth-child(2) .card__titulo').textContent), /Duração da hora extra em cada dia/);
+    await p.evaluate(() => [...document.querySelectorAll('.pilula')].find((b) => b.textContent === 'Na semana').click());
+    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 7);
     // aba Gestor: todas as listas suspensas começam FECHADAS
     await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Gestor')).click());
     await p.waitForSelector('details.grupo');

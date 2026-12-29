@@ -9,8 +9,8 @@ const path = require('path');
 
 // O arquivo é um módulo ES do navegador; aqui ele é carregado sem depender da versão do Node.
 const fonte = fs.readFileSync(path.join(__dirname, '..', 'site', 'assets', 'js', 'calculos.js'), 'utf8').replace(/^export /gm, '');
-const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor } =
-  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor };')();
+const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS } =
+  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS };')();
 
 const demo = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'site', 'demo', 'dados.json'), 'utf8'));
 
@@ -88,4 +88,62 @@ test('datas reais: cabeçalho fora do padrão é mostrado como veio, sem quebrar
   assert.ok(r.every((x) => typeof x.data === 'string'));
   const semId = datasDaSemana({ id: 'abc', dias: ['14/seg.'] });
   assert.equal(semId[0].data, '14/seg.');
+});
+
+const H = 3600;
+const pessoa = (d, g = 'G') => ({ m: '1', n: 'P', g, d, nd: d.filter((s) => s > 0).length, t: d.reduce((a, b) => a + b, 0), ok: false });
+
+test('faixas na semana: limites exatos, rótulos e somas', () => {
+  const lista = [
+    pessoa([1 * H + 1800, 0, 0, 0, 0, 0, 0]),   // 1:30  -> Menos de 2h
+    pessoa([2 * H, 0, 0, 0, 0, 0, 0]),          // 2:00  -> 2 a 6h (o corte pertence à faixa de cima)
+    pessoa([5 * H + 3599, 0, 0, 0, 0, 0, 0]),   // 5:59:59 -> 2 a 6h
+    pessoa([6 * H, 0, 0, 0, 0, 0, 0]),          // 6:00  -> 6 a 10h
+    pessoa([4 * H, 4 * H, 4 * H, 4 * H, 4 * H, 4 * H, 0]), // 24h -> 20 a 30h
+    pessoa([8 * H, 8 * H, 8 * H, 8 * H, 0, 0, 0]),         // 32h -> 30h ou mais
+    pessoa([0, 0, 0, 0, 0, 0, 0])               // sem hora extra: não entra
+  ];
+  const r = faixasDeHoras(lista, 'semana');
+  assert.deepEqual(r.faixas.map((f) => f.rotulo), ['Menos de 2h', '2 a 6h', '6 a 10h', '10 a 15h', '15 a 20h', '20 a 30h', '30h ou mais']);
+  assert.deepEqual(r.faixas.map((f) => f.qtd), [1, 2, 1, 0, 0, 1, 1]);
+  assert.equal(r.total, 6);
+  assert.equal(r.faixas.reduce((s, f) => s + f.qtd, 0), 6);
+  assert.equal(r.faixas.reduce((s, f) => s + f.segundos, 0), r.totalSeg);
+  assert.ok(Math.abs(r.faixas.reduce((s, f) => s + f.pct, 0) - 100) < 0.5);
+  assert.ok(Math.abs(r.faixas.reduce((s, f) => s + f.pctHoras, 0) - 100) < 0.5);
+  assert.equal(r.fatos[2].seg, 32 * H, 'maior total');
+});
+
+test('faixas por dia contam cada colaborador×dia com hora extra', () => {
+  const lista = [pessoa([30 * 60, 1 * H, 2 * H, 7 * H, 0, 0, 0]), pessoa([0, 0, 0, 0, 3 * H + 59 * 60, 4 * H, 0])];
+  const r = faixasDeHoras(lista, 'dia');
+  assert.deepEqual(r.faixas.map((f) => f.rotulo), ['Menos de 1h', '1 a 2h', '2 a 3h', '3 a 4h', '4 a 6h', '6h ou mais']);
+  assert.deepEqual(r.faixas.map((f) => f.qtd), [1, 1, 1, 1, 1, 1]);
+  assert.equal(r.total, 6);
+  assert.equal(r.fatos[2].seg, 7 * H, 'maior dia');
+});
+
+test('faixas: mediana, 90% e vazio', () => {
+  const par = faixasDeHoras([1, 2, 3, 4].map((h) => pessoa([h * H, 0, 0, 0, 0, 0, 0])), 'semana');
+  assert.equal(par.fatos[0].seg, Math.round(2.5 * H), 'mediana de quantidade par');
+  const impar = faixasDeHoras([1, 2, 10].map((h) => pessoa([h * H, 0, 0, 0, 0, 0, 0])), 'semana');
+  assert.equal(impar.fatos[0].seg, 2 * H, 'mediana de quantidade ímpar');
+  const vazio = faixasDeHoras([], 'semana');
+  assert.equal(vazio.total, 0);
+  assert.ok(vazio.faixas.every((f) => f.qtd === 0 && f.pct === 0 && f.pctHoras === 0));
+  assert.ok(vazio.fatos.every((f) => f.seg === 0));
+});
+
+test('faixas com os dados da demonstração: cada pessoa em uma só faixa e horas fecham com o indicador', () => {
+  for (const semanas of Object.values(demo.semanal)) {
+    for (const api of Object.values(semanas)) {
+      const s = faixasDeHoras(api.pessoas, 'semana');
+      assert.equal(s.total, api.pessoas.filter((p) => p.t > 0).length);
+      assert.equal(s.totalSeg, api.kpis.horasTotal);
+      const d = faixasDeHoras(api.pessoas, 'dia');
+      assert.equal(d.total, api.pessoas.reduce((n, p) => n + p.d.filter((x) => x > 0).length, 0));
+      assert.equal(d.totalSeg, api.kpis.horasTotal);
+    }
+  }
+  assert.equal(CORTES_FAIXAS.semana.length + 1, 7);
 });

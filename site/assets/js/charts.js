@@ -2,41 +2,39 @@
  * acompanham o tema claro/escuro automaticamente. */
 import { s, h, fmtInt, fmtPct, fmtHM } from './dom.js';
 
-/** Barras verticais: quantas pessoas tiveram N dias com hora extra. */
-export function graficoDistribuicao(distribuicao, limite) {
-  const W = 520, H = 262, pe = 6, pd = 6, pt = 32, pb = 62;
-  const max = Math.max(1, ...distribuicao.map((d) => d.qtd));
-  const n = distribuicao.length;
-  const slot = (W - pe - pd) / n, larg = Math.min(46, slot * 0.64);
-  const svg = s('svg', {
-    class: 'grafico', viewBox: `0 0 ${W} ${H}`, role: 'img',
-    'aria-label': 'Quantidade de colaboradores por número de dias com hora extra na semana'
-  });
-  svg.append(s('line', { class: 'eixo', x1: pe, x2: W - pd, y1: H - pb, y2: H - pb }));
-  distribuicao.forEach((d, i) => {
-    const cx = pe + slot * i + slot / 2, x = cx - larg / 2;
-    const alt = Math.round((H - pt - pb) * d.qtd / max);
-    const dest = d.dias >= limite;
-    svg.append(
-      s('rect', { class: 'barra-g' + (dest ? ' barra-g--dest' : ''), x: x.toFixed(1), y: H - pb - alt, width: larg.toFixed(1), height: Math.max(alt, d.qtd ? 2 : 0), rx: 6 },
-        s('title', {}, `${d.dias} dia(s): ${fmtInt(d.qtd)} colaborador(es)`)),
-      s('text', { class: 'valor', x: cx.toFixed(1), y: H - pb - alt - 6, 'text-anchor': 'middle' }, d.qtd ? fmtInt(d.qtd) : ''),
-      s('text', { class: 'data', x: cx.toFixed(1), y: H - pb + 18, 'text-anchor': 'middle' }, String(d.dias))
-    );
-  });
-  svg.append(
-    s('text', { x: pe, y: 12 }, 'colaboradores'),
-    s('text', { class: 'dia-semana', x: (W / 2).toFixed(1), y: H - pb + 38, 'text-anchor': 'middle' }, 'dias com hora extra na semana'));
-  const legenda = h('div', { class: 'legenda' },
-    h('span', {}, h('i', { class: 'lg-dim' }), 'Menos de ' + limite + ' dias'),
-    h('span', {}, h('i', { class: 'lg-dest' }), limite + ' dias ou mais (Sim)'));
-  return h('div', {}, svg, legenda);
+/** Faixas de horas extras (barras em HTML, como uma tabela-gráfico): quantas pessoas (ou registros por dia)
+ *  em cada faixa, o % do total e quanto das horas cada faixa concentra. As larguras (data-w) são aplicadas
+ *  depois por CSSOM, porque a política de segurança não permite estilos escritos no HTML. */
+export function graficoFaixas(dados) {
+  const dia = dados.modo === 'dia';
+  const max = Math.max(1, ...dados.faixas.map((f) => f.qtd));
+  const unidade = dia ? 'registro(s)' : 'colaborador(es)';
+  const linhas = dados.faixas.map((f, i) => h('div', {
+    class: 'faixas__linha',
+    title: `${f.rotulo}: ${fmtInt(f.qtd)} ${unidade} (${fmtPct(f.pct, 1)}) · somam ${fmtHM(f.segundos)}h, ${fmtPct(f.pctHoras, 1)} das horas`
+  },
+  h('span', { class: 'faixas__rotulo' }, f.rotulo),
+  h('div', { class: 'barra-pct__trilho' }, h('div', { class: 'barra-pct__valor faixa-cor-' + i, 'data-w': (f.qtd * 100 / max).toFixed(1) })),
+  h('b', { class: 'num dir' }, fmtInt(f.qtd)),
+  h('span', { class: 'num dir mut' }, fmtPct(f.pct, 1)),
+  h('span', { class: 'num dir mut faixas__col-horas' }, fmtPct(f.pctHoras, 1))));
+  const cab = h('div', { class: 'faixas__cab', 'aria-hidden': 'true' },
+    h('span', {}, dia ? 'Duração no dia' : 'Total na semana'), h('span'),
+    h('span', { class: 'dir' }, dia ? 'Registros' : 'Pessoas'),
+    h('span', { class: 'dir' }, dia ? '% registros' : '% pessoas'),
+    h('span', { class: 'dir faixas__col-horas', title: 'Parte do total de horas extras feita por quem está na faixa' }, '% das horas'));
+  const fatos = h('div', { class: 'faixas__fatos' }, ...dados.fatos.map((f) => h('div', { class: 'fato' },
+    h('div', { class: 'fato__valor num' }, fmtHM(f.seg) + 'h'),
+    h('div', { class: 'fato__rotulo' }, f.rotulo),
+    h('div', { class: 'fato__nota' }, f.nota))));
+  return h('div', { class: 'faixas', role: 'group', 'aria-label': dia ? 'Registros por faixa de duração da hora extra no dia' : 'Colaboradores por faixa de horas extras na semana' },
+    cab, ...linhas, fatos);
 }
 
 /** Barras verticais por DATA: quantos colaboradores tiveram hora extra em cada dia do período. */
 export function graficoPorData(datas, porDia) {
   const n = datas.length;
-  const W = 520, H = 262, pe = 6, pd = 6, pt = 32, pb = 62;
+  const W = 520, H = 300, pe = 6, pd = 6, pt = 32, pb = 62;
   const max = Math.max(1, ...porDia.map((d) => d.pessoas));
   const slot = (W - pe - pd) / Math.max(1, n), larg = Math.min(46, slot * 0.62);
   const svg = s('svg', {

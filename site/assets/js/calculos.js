@@ -85,3 +85,60 @@ export function datasDaSemana(semana) {
     return { bruto: t, data, dia: sem, rotulo: sem ? data + ' · ' + sem : data, fimDeSemana: sem === 'sáb' || sem === 'dom' };
   });
 }
+
+/* ---------- faixas de horas extras ---------- */
+
+/** Cortes (em horas) de cada visão. Cada faixa vai do corte anterior (incluso) ao próximo (excluso). */
+export const CORTES_FAIXAS = {
+  semana: [2, 6, 10, 15, 20, 30],   // total de horas extras de cada colaborador na semana
+  dia: [1, 2, 3, 4, 6]              // duração da hora extra de um colaborador em um dia
+};
+
+function rotulosFaixas(cortes) {
+  const r = ['Menos de ' + cortes[0] + 'h'];
+  for (let i = 0; i < cortes.length - 1; i++) r.push(cortes[i] + ' a ' + cortes[i + 1] + 'h');
+  r.push(cortes[cortes.length - 1] + 'h ou mais');
+  return r;
+}
+
+const quantil = (ordenado, q) => (ordenado.length ? ordenado[Math.floor(q * (ordenado.length - 1))] : 0);
+function mediana(ordenado) {
+  const n = ordenado.length;
+  if (!n) return 0;
+  return n % 2 ? ordenado[(n - 1) / 2] : Math.round((ordenado[n / 2 - 1] + ordenado[n / 2]) / 2);
+}
+
+/**
+ * Quantos colaboradores (visão "semana") ou quantos registros colaborador×dia (visão "dia")
+ * caem em cada faixa de horas, e quanto das horas cada faixa concentra.
+ * Só entram valores maiores que zero.
+ */
+export function faixasDeHoras(pessoas, modo) {
+  const cortes = CORTES_FAIXAS[modo].map((h) => h * 3600);
+  const rotulos = rotulosFaixas(CORTES_FAIXAS[modo]);
+  const valores = (modo === 'dia' ? pessoas.flatMap((p) => p.d) : pessoas.map((p) => p.t)).filter((v) => v > 0);
+  const faixas = rotulos.map((rotulo, i) => ({
+    rotulo, de: i ? cortes[i - 1] : 0, ate: i < cortes.length ? cortes[i] : null, qtd: 0, segundos: 0, pct: 0, pctHoras: 0
+  }));
+  let totalSeg = 0;
+  for (const v of valores) {
+    let i = 0;
+    while (i < cortes.length && v >= cortes[i]) i++;
+    faixas[i].qtd++; faixas[i].segundos += v; totalSeg += v;
+  }
+  const total = valores.length;
+  faixas.forEach((f) => {
+    f.pct = total ? Math.round(f.qtd * 1000 / total) / 10 : 0;
+    f.pctHoras = totalSeg ? Math.round(f.segundos * 1000 / totalSeg) / 10 : 0;
+  });
+  const ord = valores.slice().sort((a, b) => a - b);
+  const maximo = ord.length ? ord[ord.length - 1] : 0;
+  const fatos = modo === 'dia'
+    ? [{ rotulo: 'Média por dia', nota: 'em cada dia com hora extra', seg: total ? Math.round(totalSeg / total) : 0 },
+       { rotulo: 'Mediana por dia', nota: 'metade dos dias foi menor que isso', seg: mediana(ord) },
+       { rotulo: 'Maior dia', nota: 'maior hora extra em um único dia', seg: maximo }]
+    : [{ rotulo: 'Mediana', nota: 'metade dos colaboradores fez menos que isso', seg: mediana(ord) },
+       { rotulo: '90% fizeram até', nota: '1 em cada 10 passou deste valor', seg: quantil(ord, 0.9) },
+       { rotulo: 'Maior total', nota: 'maior total de um colaborador', seg: maximo }];
+  return { modo, faixas, total, totalSeg, fatos };
+}
