@@ -92,6 +92,38 @@ async function entrar(p, url, email, codigo) {
     assert.match(await p.evaluate(() => document.querySelector('.grade-2 .card:nth-child(2) .card__titulo').textContent), /Duração da hora extra em cada dia/);
     await p.evaluate(() => [...document.querySelectorAll('.pilula')].find((b) => b.textContent === 'Na semana').click());
     await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 7);
+    // filtro por dias (lista suspensa com caixas de seleção)
+    await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Frequência')).click());
+    await p.waitForSelector('.dias-filtro button');
+    const totalPessoas = await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, '')));
+    assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'menu de dias começa fechado');
+    await p.click('.dias-filtro > button');
+    assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), false);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.dias-menu input[type=checkbox]').length), 7);
+    const dois = await p.evaluate(() => [...document.querySelectorAll('.dias-opcao')].slice(0, 2).map((l) => ({ data: l.querySelector('.dias-opcao__data').textContent, qtd: Number(l.querySelector('.dias-opcao__qtd').textContent.replace(/\D/g, '')) })));
+    await p.evaluate(() => { for (const c of [...document.querySelectorAll('.dias-menu input[type=checkbox]')].slice(0, 2)) c.click(); });
+    await p.waitForSelector('.filtro-ativo');
+    assert.equal(await p.$eval('.dias-filtro__rotulo', (e) => e.textContent), dois.map((d) => d.data).join(', '), 'botão mostra os dias marcados');
+    const kpiDias = await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, '')));
+    assert.ok(kpiDias >= Math.max(...dois.map((d) => d.qtd)) && kpiDias <= dois[0].qtd + dois[1].qtd && kpiDias < totalPessoas, 'colaboradores = quem teve hora extra em algum dos dias marcados');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 2, 'tabela mostra só as colunas dos dias marcados');
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Total (dias)'))));
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:first-child .barra-g--dest').length), 2, 'duas barras em destaque');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:first-child rect.barra-g:not(.barra-g--dest)').length), 5, 'as outras cinco ficam apagadas');
+    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /regra de 5\+ dias continua sendo a da semana inteira/);
+    assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), false, 'menu continua aberto enquanto se marca');
+    await p.keyboard.press('Escape');
+    assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'Esc fecha o menu');
+    // junto com o filtro por gestor
+    await p.select('select[aria-label="Filtrar por gestor"]', await p.evaluate(() => document.querySelectorAll('select[aria-label="Filtrar por gestor"] option')[1].value));
+    await p.waitForSelector('.filtro-ativo');
+    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Equipe de .* · Dias: /);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 2, 'filtro de dias continua ao trocar o gestor');
+    await p.evaluate(() => document.querySelector('.filtro-ativo button').click());   // Limpar filtros
+    await p.waitForFunction(() => !document.querySelector('.filtro-ativo'));
+    assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), totalPessoas, 'limpar filtros volta ao total');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 7);
+    assert.equal(await p.$eval('.dias-filtro__rotulo', (e) => e.textContent), 'Todos os dias');
     // aba Gestor: todas as listas suspensas começam FECHADAS
     await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Gestor')).click());
     await p.waitForSelector('details.grupo');
@@ -116,7 +148,7 @@ async function entrar(p, url, email, codigo) {
     assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 0, 'ranking de equipes some quando há um gestor filtrado');
     assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), Math.min(50, qtdOpcao), 'a tabela mostra só a equipe filtrada');
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Gestor'))), false, 'coluna Gestor some com o filtro');
-    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente a equipe de/);
+    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente: Equipe de/);
     await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
     await p.waitForSelector('.grade-kpi');
     assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), antes, 'limpar filtro volta ao total');

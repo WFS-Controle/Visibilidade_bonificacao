@@ -9,8 +9,8 @@ const path = require('path');
 
 // O arquivo é um módulo ES do navegador; aqui ele é carregado sem depender da versão do Node.
 const fonte = fs.readFileSync(path.join(__dirname, '..', 'site', 'assets', 'js', 'calculos.js'), 'utf8').replace(/^export /gm, '');
-const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS } =
-  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS };')();
+const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias } =
+  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias };')();
 
 const demo = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'site', 'demo', 'dados.json'), 'utf8'));
 
@@ -146,4 +146,41 @@ test('faixas com os dados da demonstração: cada pessoa em uma só faixa e hora
     }
   }
   assert.equal(CORTES_FAIXAS.semana.length + 1, 7);
+});
+
+test('filtro por dias: fica quem tem hora extra nos dias marcados, com o total só desses dias', () => {
+  const a = { ...pessoa([2 * H, 1 * H, 0, 0, 0, 0, 0]), ok: false };            // dias 0 e 1
+  const b = { ...pessoa([0, 0, 0, 3 * H, 0, 0, 0]), ok: false };                // só o dia 3
+  const c = { ...pessoa([1 * H, 0, 0, 1 * H, 1 * H, 1 * H, 1 * H]), ok: true }; // 5 dias na semana
+  const lista = [a, b, c];
+  assert.equal(aplicarDias(lista, []), lista, 'sem dias marcados devolve a própria lista');
+  assert.equal(aplicarDias(lista, null), lista);
+  const r = aplicarDias(lista, [0, 1]);
+  assert.equal(r.length, 2, 'b (só dia 3) sai');
+  assert.deepEqual(r[0].d, [2 * H, 1 * H, 0, 0, 0, 0, 0]);
+  assert.equal(r[0].t, 3 * H);
+  assert.deepEqual(r[1].d, [1 * H, 0, 0, 0, 0, 0, 0], 'horas dos outros dias são zeradas');
+  assert.equal(r[1].t, 1 * H);
+  assert.equal(r[1].tSemana, 5 * H);
+  assert.equal(r[1].nd, 5, 'dias na semana continuam os da semana inteira');
+  assert.equal(r[1].ok, true, 'a regra de 5+ dias continua sendo a da semana inteira');
+  assert.equal(a.t, 3 * H, 'não altera a lista original');
+  const so3 = aplicarDias(lista, new Set([3]));
+  assert.deepEqual(so3.map((p) => p.t), [3 * H, 1 * H]);
+});
+
+test('filtro por dias com a demonstração: horas e pessoas batem com as somas por data', () => {
+  const api = Object.values(demo.semanal.DIRETORIA)[0];
+  const nd = api.semana.dias.length;
+  const base = resumir(api.pessoas, api.limite, nd);
+  for (const escolha of [[0], [0, 1], [2, 4, 6], [5, 6]]) {
+    const vis = aplicarDias(api.pessoas, escolha);
+    const r = resumir(vis, api.limite, nd);
+    assert.equal(r.kpis.horasTotal, escolha.reduce((s, i) => s + base.porDia[i].segundos, 0), 'horas = soma dos dias marcados ' + escolha);
+    assert.equal(r.kpis.colaboradores, api.pessoas.filter((p) => escolha.some((i) => p.d[i] > 0)).length, 'pessoas com hora extra em algum dia marcado');
+    // faixas por dia só contam registros dos dias marcados
+    assert.equal(faixasDeHoras(vis, 'dia').total, escolha.reduce((s, i) => s + base.porDia[i].pessoas, 0));
+    // quem fica mantém o status da semana
+    assert.ok(vis.every((p) => p.ok === api.pessoas.find((q) => q.m === p.m).ok));
+  }
 });

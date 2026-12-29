@@ -142,3 +142,24 @@ export function faixasDeHoras(pessoas, modo) {
        { rotulo: 'Maior total', nota: 'maior total de um colaborador', seg: maximo }];
   return { modo, faixas, total, totalSeg, fatos };
 }
+
+/* ---------- filtro por dias ---------- */
+
+/**
+ * Considera só as horas dos dias escolhidos (índices das colunas de dia, 0 = primeiro dia).
+ * Fica quem tem hora extra em pelo menos um desses dias; o total (t) passa a ser a soma desses dias
+ * e as horas dos demais dias são zeradas. "nd" (dias com hora extra na semana) e "ok" (regra de 5+ dias)
+ * continuam sendo os da SEMANA INTEIRA, pois a regra da bonificação é semanal. tSemana guarda o total original.
+ * Sem dias escolhidos, devolve a própria lista.
+ */
+export function aplicarDias(pessoas, indices) {
+  const sel = new Set(indices || []);
+  if (!sel.size) return pessoas;
+  const saida = [];
+  for (const p of pessoas) {
+    const d = p.d.map((s, i) => (sel.has(i) ? s : 0));
+    const t = d.reduce((a, b) => a + b, 0);
+    if (t > 0) saida.push({ ...p, d, t, tSemana: p.t });
+  }
+  return saida;
+}
