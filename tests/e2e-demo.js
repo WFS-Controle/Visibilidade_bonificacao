@@ -87,43 +87,52 @@ async function entrar(p, url, email, codigo) {
     const somaFaixas = await p.evaluate(() => [...document.querySelectorAll('.faixas__linha b')].reduce((s, b) => s + Number(b.textContent.replace(/\./g, '')), 0));
     assert.equal(somaFaixas, await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), 'faixas somam o total de colaboradores');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.faixas__fato, .fato').length), 3);
-    await p.evaluate(() => [...document.querySelectorAll('.pilula')].find((b) => b.textContent === 'Por dia').click());
-    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 6);
-    assert.match(await p.evaluate(() => document.querySelector('.grade-2 .card:nth-child(2) .card__titulo').textContent), /Duração da hora extra em cada dia/);
-    await p.evaluate(() => [...document.querySelectorAll('.pilula')].find((b) => b.textContent === 'Na semana').click());
-    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 7);
-    // filtro por dias (lista suspensa com caixas de seleção)
-    await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Frequência')).click());
-    await p.waitForSelector('.dias-filtro button');
-    const totalPessoas = await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, '')));
+    // o botão "Por dia" não existe mais: o filtro de dias fica dentro do próprio gráfico de faixas
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll('.pilula')].some((b) => b.textContent === 'Por dia')), false);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:nth-child(2) .dias-filtro').length), 1, 'filtro de dias dentro do gráfico');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.ferramentas .dias-filtro').length), 0, 'não há filtro de dias na barra da tabela');
+    const card = '.grade-2 .card:nth-child(2)';
+    const kpiAntes = await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent);
+    const linhasTabela = await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length);
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'menu de dias começa fechado');
-    await p.click('.dias-filtro > button');
+    await p.click(card + ' .dias-filtro > button');
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), false);
     assert.equal(await p.evaluate(() => document.querySelectorAll('.dias-menu input[type=checkbox]').length), 7);
-    const dois = await p.evaluate(() => [...document.querySelectorAll('.dias-opcao')].slice(0, 2).map((l) => ({ data: l.querySelector('.dias-opcao__data').textContent, qtd: Number(l.querySelector('.dias-opcao__qtd').textContent.replace(/\D/g, '')) })));
-    await p.evaluate(() => { for (const c of [...document.querySelectorAll('.dias-menu input[type=checkbox]')].slice(0, 2)) c.click(); });
-    await p.waitForSelector('.filtro-ativo');
-    assert.equal(await p.$eval('.dias-filtro__rotulo', (e) => e.textContent), dois.map((d) => d.data).join(', '), 'botão mostra os dias marcados');
-    const kpiDias = await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, '')));
-    assert.ok(kpiDias >= Math.max(...dois.map((d) => d.qtd)) && kpiDias <= dois[0].qtd + dois[1].qtd && kpiDias < totalPessoas, 'colaboradores = quem teve hora extra em algum dos dias marcados');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 2, 'tabela mostra só as colunas dos dias marcados');
-    assert.ok(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Total (dias)'))));
-    assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:first-child .barra-g--dest').length), 2, 'duas barras em destaque');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:first-child rect.barra-g:not(.barra-g--dest)').length), 5, 'as outras cinco ficam apagadas');
-    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /regra de 5\+ dias continua sendo a da semana inteira/);
+    const dias = await p.evaluate(() => [...document.querySelectorAll('.dias-opcao')].slice(0, 2).map((l) => ({ data: l.querySelector('.dias-opcao__data').textContent, qtd: Number(l.querySelector('.dias-opcao__qtd').textContent.replace(/\D/g, '')) })));
+    // um dia: duração da hora extra naquele dia (6 faixas) e pessoas = as da data
+    await p.evaluate(() => document.querySelectorAll('.dias-menu input[type=checkbox]')[0].click());
+    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 6);
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), false, 'menu continua aberto enquanto se marca');
+    assert.match(await p.$eval(card + ' .card__sub', (e) => e.textContent), new RegExp('Duração da hora extra de cada colaborador em ' + dias[0].data));
+    assert.ok((await p.$eval(card + ' .dias-filtro__rotulo', (e) => e.textContent)).startsWith(dias[0].data));
+    const soma1 = await p.evaluate(() => [...document.querySelectorAll('.faixas__linha b')].reduce((s, b) => s + Number(b.textContent.replace(/\./g, '')), 0));
+    assert.equal(soma1, dias[0].qtd, 'faixas somam as pessoas do dia marcado');
+    // dois dias: total de cada colaborador nos dois dias (7 faixas)
+    await p.evaluate(() => document.querySelectorAll('.dias-menu input[type=checkbox]')[1].click());
+    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 7);
+    assert.match(await p.$eval(card + ' .card__sub', (e) => e.textContent), new RegExp(dias[0].data + ' e ' + dias[1].data));
+    assert.equal(await p.$eval(card + ' .dias-filtro__rotulo', (e) => e.textContent), dias[0].data + ' e ' + dias[1].data);
+    const soma2 = await p.evaluate(() => [...document.querySelectorAll('.faixas__linha b')].reduce((s, b) => s + Number(b.textContent.replace(/\./g, '')), 0));
+    assert.ok(soma2 >= Math.max(dias[0].qtd, dias[1].qtd) && soma2 <= dias[0].qtd + dias[1].qtd, 'cada colaborador entra uma vez');
+    // o resto da tela continua sendo da semana inteira
+    assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), kpiAntes, 'indicadores não mudam com o filtro do gráfico');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 7, 'tabela continua com os 7 dias');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), linhasTabela);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.filtro-ativo').length), 0, 'sem aviso de filtro ativo');
     await p.keyboard.press('Escape');
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'Esc fecha o menu');
-    // junto com o filtro por gestor
+    // junto com o filtro por gestor, a seleção de dias é mantida
     await p.select('select[aria-label="Filtrar por gestor"]', await p.evaluate(() => document.querySelectorAll('select[aria-label="Filtrar por gestor"] option')[1].value));
     await p.waitForSelector('.filtro-ativo');
-    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Equipe de .* · Dias: /);
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 2, 'filtro de dias continua ao trocar o gestor');
-    await p.evaluate(() => document.querySelector('.filtro-ativo button').click());   // Limpar filtros
+    assert.equal(await p.$eval(card + ' .dias-filtro__rotulo', (e) => e.textContent), dias[0].data + ' e ' + dias[1].data, 'dias continuam marcados ao trocar o gestor');
+    await p.evaluate(() => document.querySelector('.filtro-ativo button').click());   // Limpar filtro (gestor)
     await p.waitForFunction(() => !document.querySelector('.filtro-ativo'));
-    assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), totalPessoas, 'limpar filtros volta ao total');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 7);
-    assert.equal(await p.$eval('.dias-filtro__rotulo', (e) => e.textContent), 'Todos os dias');
+    // Limpar no menu volta para a semana inteira
+    await p.click(card + ' .dias-filtro > button');
+    await p.evaluate(() => [...document.querySelectorAll('.dias-menu .link')].find((b) => b.textContent === 'Limpar').click());
+    await p.waitForFunction(() => document.querySelectorAll('.faixas__linha').length === 7 && document.querySelector('.grade-2 .card:nth-child(2) .card__sub').textContent.includes('na semana'));
+    assert.equal(await p.$eval(card + ' .dias-filtro__rotulo', (e) => e.textContent), 'Todos os dias');
+    await p.keyboard.press('Escape');
     // aba Gestor: todas as listas suspensas começam FECHADAS
     await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Gestor')).click());
     await p.waitForSelector('details.grupo');
@@ -148,7 +157,7 @@ async function entrar(p, url, email, codigo) {
     assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 0, 'ranking de equipes some quando há um gestor filtrado');
     assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), Math.min(50, qtdOpcao), 'a tabela mostra só a equipe filtrada');
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Gestor'))), false, 'coluna Gestor some com o filtro');
-    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente: Equipe de/);
+    assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente a equipe de/);
     await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
     await p.waitForSelector('.grade-kpi');
     assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), antes, 'limpar filtro volta ao total');

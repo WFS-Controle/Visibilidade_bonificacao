@@ -129,7 +129,8 @@ img { display: block; max-width: 100%; }
 .btn--ativo:hover { background: var(--brand-soft); }
 
 /* lista suspensa de dias (caixas de seleção) */
-.dias-filtro { position: relative; }
+.dias-filtro { position: relative; flex: none; }
+.card__topo .dias-menu { left: auto; right: 0; }
 .dias-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 280px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-2); }
 .dias-menu__topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px 8px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .dias-menu__rodape { padding: 8px 8px 4px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--line-2); margin-top: 4px; }
@@ -139,7 +140,6 @@ img { display: block; max-width: 100%; }
 .dias-opcao__data { font-weight: 800; }
 .dias-opcao__dia { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
 .dias-opcao__qtd { color: var(--muted); font-size: 12px; }
-.nota-aba { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 20px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
 
 /* ---------- marca (logo) ---------- */
 .marca { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -453,6 +453,7 @@ dialog.gaveta::backdrop { background: rgba(14, 17, 24, .45); backdrop-filter: bl
   .acoes .btn { padding: 0 11px; }
   .select { min-width: 0; }
   .select--filtro { max-width: 100%; flex: 1 1 100%; }
+  .card__topo { flex-wrap: wrap; }
   .dias-filtro { flex: 1 1 100%; }
   .dias-filtro .btn--filtro { width: 100%; justify-content: flex-start; }
   .dias-menu { min-width: 0; width: 100%; }
@@ -468,7 +469,7 @@ dialog.gaveta::backdrop { background: rgba(14, 17, 24, .45); backdrop-filter: bl
 @media print {
   :root { --bg: #fff; --surface: #fff; --surface-2: #fff; --line: #cfd3dc; --line-2: #e6e8ee; --ink: #000; --ink-2: #222; --muted: #555; color-scheme: light; }
   body { background: #fff; font-size: 11px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .barra, .acoes, .ferramentas, .grupos-ferr, .paginacao, .abas, .abas--pagina, .btn, dialog, .filtro-ativo .btn, .rodape .logo-img { display: none !important; }
+  .barra, .acoes, .ferramentas, .grupos-ferr, .paginacao, .abas, .abas--pagina, .btn, .dias-filtro, dialog, .filtro-ativo .btn, .rodape .logo-img { display: none !important; }
   .pagina { padding: 0; max-width: none; }
   .cabeca .acoes { display: none !important; }
   .cabeca-impressao { display: flex; align-items: center; gap: 14px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 2px solid var(--brand-2); }
@@ -498,5 +499,4 @@ dialog.gaveta::backdrop { background: rgba(14, 17, 24, .45); backdrop-filter: bl
 @keyframes sobe { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media print { .avisos { display: none; } }
 
-.lg-dim { background: var(--bar-dim); }
 .lg-dest { background: var(--bar); }

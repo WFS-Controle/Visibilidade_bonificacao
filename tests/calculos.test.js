@@ -114,13 +114,15 @@ test('faixas na semana: limites exatos, rótulos e somas', () => {
   assert.equal(r.fatos[2].seg, 32 * H, 'maior total');
 });
 
-test('faixas por dia contam cada colaborador×dia com hora extra', () => {
-  const lista = [pessoa([30 * 60, 1 * H, 2 * H, 7 * H, 0, 0, 0]), pessoa([0, 0, 0, 0, 3 * H + 59 * 60, 4 * H, 0])];
-  const r = faixasDeHoras(lista, 'dia');
+test('faixas de um único dia: duração da hora extra de cada colaborador naquele dia', () => {
+  const um = (seg) => pessoa([seg, 0, 0, 0, 0, 0, 0]);
+  const lista = [um(30 * 60), um(1 * H), um(2 * H), um(7 * H), um(3 * H + 59 * 60), um(4 * H), pessoa([0, 5 * H, 0, 0, 0, 0, 0])];
+  const r = faixasDeHoras(aplicarDias(lista, [0]), 'dia');
   assert.deepEqual(r.faixas.map((f) => f.rotulo), ['Menos de 1h', '1 a 2h', '2 a 3h', '3 a 4h', '4 a 6h', '6h ou mais']);
   assert.deepEqual(r.faixas.map((f) => f.qtd), [1, 1, 1, 1, 1, 1]);
-  assert.equal(r.total, 6);
-  assert.equal(r.fatos[2].seg, 7 * H, 'maior dia');
+  assert.equal(r.total, 6, 'quem não teve hora extra no dia marcado não entra');
+  assert.equal(r.fatos[2].seg, 7 * H, 'maior valor');
+  assert.equal(faixasDeHoras(aplicarDias(lista, [1]), 'dia').total, 1, 'outro dia marcado: só quem teve hora extra nele');
 });
 
 test('faixas: mediana, 90% e vazio', () => {
@@ -140,9 +142,13 @@ test('faixas com os dados da demonstração: cada pessoa em uma só faixa e hora
       const s = faixasDeHoras(api.pessoas, 'semana');
       assert.equal(s.total, api.pessoas.filter((p) => p.t > 0).length);
       assert.equal(s.totalSeg, api.kpis.horasTotal);
-      const d = faixasDeHoras(api.pessoas, 'dia');
-      assert.equal(d.total, api.pessoas.reduce((n, p) => n + p.d.filter((x) => x > 0).length, 0));
-      assert.equal(d.totalSeg, api.kpis.horasTotal);
+      const nd = api.semana.dias.length, porDia = resumir(api.pessoas, api.limite, nd).porDia;
+      for (let i = 0; i < nd; i++) {
+        const d = faixasDeHoras(aplicarDias(api.pessoas, [i]), 'dia');
+        assert.equal(d.total, porDia[i].pessoas, 'pessoas do dia ' + i);
+        assert.equal(d.totalSeg, porDia[i].segundos, 'horas do dia ' + i);
+        assert.equal(d.faixas.reduce((n, f) => n + f.qtd, 0), d.total);
+      }
     }
   }
   assert.equal(CORTES_FAIXAS.semana.length + 1, 7);
@@ -178,8 +184,10 @@ test('filtro por dias com a demonstração: horas e pessoas batem com as somas p
     const r = resumir(vis, api.limite, nd);
     assert.equal(r.kpis.horasTotal, escolha.reduce((s, i) => s + base.porDia[i].segundos, 0), 'horas = soma dos dias marcados ' + escolha);
     assert.equal(r.kpis.colaboradores, api.pessoas.filter((p) => escolha.some((i) => p.d[i] > 0)).length, 'pessoas com hora extra em algum dia marcado');
-    // faixas por dia só contam registros dos dias marcados
-    assert.equal(faixasDeHoras(vis, 'dia').total, escolha.reduce((s, i) => s + base.porDia[i].pessoas, 0));
+    // faixas dos dias marcados: cada colaborador entra uma vez, com a soma das horas desses dias
+    const f = faixasDeHoras(vis, 'semana');
+    assert.equal(f.total, r.kpis.colaboradores);
+    assert.equal(f.totalSeg, r.kpis.horasTotal);
     // quem fica mantém o status da semana
     assert.ok(vis.every((p) => p.ok === api.pessoas.find((q) => q.m === p.m).ok));
   }

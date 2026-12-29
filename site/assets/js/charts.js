@@ -2,13 +2,13 @@
  * acompanham o tema claro/escuro automaticamente. */
 import { s, h, fmtInt, fmtPct, fmtHM } from './dom.js';
 
-/** Faixas de horas extras (barras em HTML, como uma tabela-gráfico): quantas pessoas (ou registros por dia)
+/** Faixas de horas extras (barras em HTML, como uma tabela-gráfico): quantas pessoas
  *  em cada faixa, o % do total e quanto das horas cada faixa concentra. As larguras (data-w) são aplicadas
  *  depois por CSSOM, porque a política de segurança não permite estilos escritos no HTML. */
 export function graficoFaixas(dados, opcoes = {}) {
   const dia = dados.modo === 'dia';
   const max = Math.max(1, ...dados.faixas.map((f) => f.qtd));
-  const unidade = dia ? 'registro(s)' : 'colaborador(es)';
+  const unidade = 'colaborador(es)';
   const linhas = dados.faixas.map((f, i) => h('div', {
     class: 'faixas__linha',
     title: `${f.rotulo}: ${fmtInt(f.qtd)} ${unidade} (${fmtPct(f.pct, 1)}) · somam ${fmtHM(f.segundos)}h, ${fmtPct(f.pctHoras, 1)} das horas`
@@ -20,20 +20,19 @@ export function graficoFaixas(dados, opcoes = {}) {
   h('span', { class: 'num dir mut faixas__col-horas' }, fmtPct(f.pctHoras, 1))));
   const cab = h('div', { class: 'faixas__cab', 'aria-hidden': 'true' },
     h('span', {}, dia ? 'Duração no dia' : (opcoes.rotuloTotal || 'Total na semana')), h('span'),
-    h('span', { class: 'dir' }, dia ? 'Registros' : 'Pessoas'),
-    h('span', { class: 'dir' }, dia ? '% registros' : '% pessoas'),
+    h('span', { class: 'dir' }, 'Pessoas'),
+    h('span', { class: 'dir' }, '% pessoas'),
     h('span', { class: 'dir faixas__col-horas', title: 'Parte do total de horas extras feita por quem está na faixa' }, '% das horas'));
   const fatos = h('div', { class: 'faixas__fatos' }, ...dados.fatos.map((f) => h('div', { class: 'fato' },
     h('div', { class: 'fato__valor num' }, fmtHM(f.seg) + 'h'),
     h('div', { class: 'fato__rotulo' }, f.rotulo),
     h('div', { class: 'fato__nota' }, f.nota))));
-  return h('div', { class: 'faixas', role: 'group', 'aria-label': dia ? 'Registros por faixa de duração da hora extra no dia' : 'Colaboradores por faixa de horas extras na semana' },
+  return h('div', { class: 'faixas', role: 'group', 'aria-label': dia ? 'Colaboradores por faixa de duração da hora extra no dia' : 'Colaboradores por faixa de horas extras' },
     cab, ...linhas, fatos);
 }
 
 /** Barras verticais por DATA: quantos colaboradores tiveram hora extra em cada dia do período. */
-export function graficoPorData(datas, porDia, selecionados) {
-  const filtrando = !!(selecionados && selecionados.size);
+export function graficoPorData(datas, porDia) {
   const n = datas.length;
   const W = 520, H = 300, pe = 6, pd = 6, pt = 32, pb = 62;
   const max = Math.max(1, ...porDia.map((d) => d.pessoas));
@@ -49,7 +48,7 @@ export function graficoPorData(datas, porDia, selecionados) {
     const alt = Math.round((H - pt - pb) * v.pessoas / max);
     const nomeDia = dt.dia ? dt.dia + ' ' + dt.data : dt.data;
     svg.append(
-      s('rect', { class: 'barra-g' + (!filtrando || selecionados.has(i) ? ' barra-g--dest' : ''), x: x.toFixed(1), y: H - pb - alt, width: larg.toFixed(1), height: Math.max(alt, v.pessoas ? 2 : 0), rx: 6 },
+      s('rect', { class: 'barra-g barra-g--dest', x: x.toFixed(1), y: H - pb - alt, width: larg.toFixed(1), height: Math.max(alt, v.pessoas ? 2 : 0), rx: 6 },
         s('title', {}, `${nomeDia}: ${fmtInt(v.pessoas)} colaborador(es) com hora extra · ${fmtHM(v.segundos)}h no dia`)),
       s('text', { class: 'valor', x: cx.toFixed(1), y: H - pb - alt - 6, 'text-anchor': 'middle' }, fmtInt(v.pessoas)),
       s('text', { class: 'data', x: cx.toFixed(1), y: H - pb + 18, 'text-anchor': 'middle' }, dt.data),
@@ -59,7 +58,6 @@ export function graficoPorData(datas, porDia, selecionados) {
   });
   const legenda = h('div', { class: 'legenda' },
     h('span', {}, h('i', { class: 'lg-dest' }), 'Colaboradores com pelo menos 1 hora extra no dia'),
-    filtrando ? h('span', {}, h('i', { class: 'lg-dim' }), 'Dias fora do filtro') : null,
     h('span', {}, 'Abaixo de cada data: total de horas extras do dia'));
   return h('div', {}, svg, legenda);
 }

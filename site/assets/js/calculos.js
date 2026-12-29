@@ -116,7 +116,7 @@ function mediana(ordenado) {
 export function faixasDeHoras(pessoas, modo) {
   const cortes = CORTES_FAIXAS[modo].map((h) => h * 3600);
   const rotulos = rotulosFaixas(CORTES_FAIXAS[modo]);
-  const valores = (modo === 'dia' ? pessoas.flatMap((p) => p.d) : pessoas.map((p) => p.t)).filter((v) => v > 0);
+  const valores = pessoas.map((p) => p.t).filter((v) => v > 0);
   const faixas = rotulos.map((rotulo, i) => ({
     rotulo, de: i ? cortes[i - 1] : 0, ate: i < cortes.length ? cortes[i] : null, qtd: 0, segundos: 0, pct: 0, pctHoras: 0
   }));
@@ -134,9 +134,9 @@ export function faixasDeHoras(pessoas, modo) {
   const ord = valores.slice().sort((a, b) => a - b);
   const maximo = ord.length ? ord[ord.length - 1] : 0;
   const fatos = modo === 'dia'
-    ? [{ rotulo: 'Média por dia', nota: 'em cada dia com hora extra', seg: total ? Math.round(totalSeg / total) : 0 },
-       { rotulo: 'Mediana por dia', nota: 'metade dos dias foi menor que isso', seg: mediana(ord) },
-       { rotulo: 'Maior dia', nota: 'maior hora extra em um único dia', seg: maximo }]
+    ? [{ rotulo: 'Média', nota: 'por colaborador com hora extra no dia', seg: total ? Math.round(totalSeg / total) : 0 },
+       { rotulo: 'Mediana', nota: 'metade dos colaboradores fez menos que isso', seg: mediana(ord) },
+       { rotulo: 'Maior valor', nota: 'maior hora extra de um colaborador no dia', seg: maximo }]
     : [{ rotulo: 'Mediana', nota: 'metade dos colaboradores fez menos que isso', seg: mediana(ord) },
        { rotulo: '90% fizeram até', nota: '1 em cada 10 passou deste valor', seg: quantil(ord, 0.9) },
        { rotulo: 'Maior total', nota: 'maior total de um colaborador', seg: maximo }];
