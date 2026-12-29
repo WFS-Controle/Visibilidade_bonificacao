@@ -43,6 +43,7 @@ async function entrar(p, url, email, codigo) {
 (async () => {
   await new Promise((r) => servidor.listen(0, r));
   const url = `http://localhost:${servidor.address().port}/?demo`;
+  const urlLongo = url + '&longo'; // liga o painel de longo prazo na demonstração
   const b = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const p = await b.newPage();
   const erros = [];
@@ -55,9 +56,18 @@ async function entrar(p, url, email, codigo) {
     await p.waitForSelector('.msg--erro');
     assert.match(await p.$eval('.msg--erro', (e) => e.textContent), /inválido ou expirado/);
 
-    // 2) Diretoria: 2 abas, KPIs, matriz e gaveta
+    // 2) Padrão (longo prazo DESLIGADO): a Diretoria vê só o painel semanal, mesmo abrindo #diretoria
     await p.evaluate(() => { document.querySelector('#codigo').value = ''; });
     await p.type('#codigo', '12345678');
+    await p.waitForSelector('.grade-kpi .kpi__valor');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.abas--pagina').length), 0, 'com um só painel não há abas de página');
+    await p.evaluate(() => { location.hash = '#diretoria'; });
+    await p.reload({ waitUntil: 'networkidle0' });
+    await p.waitForSelector('.grade-kpi .kpi__valor');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.matriz').length), 0, 'a matriz do longo prazo não aparece');
+
+    // 3) Longo prazo LIGADO: Diretoria vê 2 abas, matriz e gaveta
+    await entrar(p, urlLongo, 'diretoria@demo.exemplo', '12345678');
     await p.waitForSelector('.grade-kpi .kpi__valor');
     assert.deepEqual(await abas(p), ['Bonificação semanal', 'Longo prazo (Diretoria)']);
     await p.evaluate(() => [...document.querySelectorAll('.aba')].find((a) => a.textContent.startsWith('Longo')).click());
@@ -66,8 +76,8 @@ async function entrar(p, url, email, codigo) {
     await p.waitForSelector('dialog.gaveta[open] table.dados');
     await p.keyboard.press('Escape');
 
-    // 3) Gestor: sem aba da Diretoria e só a própria equipe
-    await entrar(p, url, 'gestor@demo.exemplo', '12345678');
+    // 3b) Gestor: nunca vê a aba da Diretoria (nem com o longo prazo ligado) e só a própria equipe
+    await entrar(p, urlLongo, 'gestor@demo.exemplo', '12345678');
     await p.waitForSelector('.grade-kpi .kpi__valor');
     const so = await p.evaluate(() => [...document.querySelectorAll('.aba')].map((a) => a.textContent));
     assert.ok(!so.some((t) => t.includes('Diretoria')), 'gestor não deve ver a aba da Diretoria');

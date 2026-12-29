@@ -10,7 +10,7 @@
  *   { acao: 'entrar', email, codigo }               -> { token, expiraEm, usuario }
  *   { acao: 'perfil',    token }
  *   { acao: 'semanal',   token, semana?, forcar? }
- *   { acao: 'diretoria', token, forcar? }           -> só perfil DIRETORIA
+ *   { acao: 'diretoria', token, forcar? }           -> só perfil DIRETORIA e só se CONFIG.LONGO_PRAZO_ATIVO
  */
 
 var TAMANHO_MAX_REQUISICAO = 4096;
@@ -56,6 +56,9 @@ function rotaAutenticada_(req) {
     return obterSemanal_(semana, forcar, acesso);
   }
   if (req.acao === 'diretoria') {
+    if (!CONFIG.LONGO_PRAZO_ATIVO) {
+      return { ok: false, erro: 'painel_indisponivel', mensagem: 'Este painel não está habilitado no momento.' };
+    }
     if (acesso.perfil !== 'DIRETORIA') {
       registrarLog_(acesso.email, 'PAINEL', 'SEM_PERMISSAO', 'diretoria');
       return { ok: false, erro: 'sem_permissao', mensagem: 'Este painel é restrito à Diretoria.' };

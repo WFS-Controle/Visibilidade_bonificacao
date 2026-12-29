@@ -19,43 +19,192 @@ var MSG_CODIGO_ENVIADO =
 // ---------- lista de acessos ----------
 /**
  * Planilha de acessos, aba ACESSOS. Colunas (pelo nome do cabeçalho):
- *   Nome | E-mail | Perfil (DIRETORIA ou GESTOR) | Gestor (nome(s) como na planilha de bonificação) | Ativo (SIM/NÃO)
+ *   Nome | E-mail | Perfil | Gestor | Ativo
+ * Regras para quem preenche (só o E-mail é obrigatório digitar nas linhas já criadas pelo instalar()):
+ *   - Perfil em branco = GESTOR. Use DIRETORIA para quem vê todas as equipes.
+ *   - Gestor = nome(s) da equipe como aparecem na planilha de bonificação (acento e caixa não importam);
+ *     vários nomes separados por ; ou |. Para DIRETORIA pode ficar em branco.
+ *   - Ativo em branco = SIM. Para tirar o acesso: NÃO (ou apague o e-mail).
  */
+function linhasAcessos_() {
+  var ss = SpreadsheetApp.openById(obterProp_(PROP.ACESSOS_ID));
+  var sh = ss.getSheetByName(CONFIG.ABA_ACESSOS);
+  if (!sh) throw new Error('Aba "' + CONFIG.ABA_ACESSOS + '" não encontrada na planilha de acessos.');
+  var vals = sh.getDataRange().getDisplayValues();
+  var saida = [];
+  if (vals.length < 2) return saida;
+  var cab = vals[0].map(chaveTexto_);
+  var iNome = cab.indexOf('NOME'), iMail = indiceCab_(cab, ['E-MAIL', 'EMAIL']),
+      iPerfil = cab.indexOf('PERFIL'), iGestor = cab.indexOf('GESTOR'), iAtivo = cab.indexOf('ATIVO');
+  if (iMail < 0) throw new Error('A aba de acessos precisa da coluna E-mail.');
+  var celula = function (r, i) { return i < 0 ? '' : String(vals[r][i]).trim(); };
+  for (var r = 1; r < vals.length; r++) {
+    var emailBruto = celula(r, iMail), nome = celula(r, iNome), gestorTxt = celula(r, iGestor);
+    if (!emailBruto && !nome && !gestorTxt) continue; // linha em branco
+    var ativoTxt = chaveTexto_(celula(r, iAtivo));
+    saida.push({
+      linha: r + 1,
+      nome: nome,
+      emailBruto: emailBruto,
+      email: normalizarEmail_(emailBruto),
+      perfil: chaveTexto_(celula(r, iPerfil)) || 'GESTOR',
+      rotulos: gestorTxt.split(/[;|,]/).map(function (x) { return x.trim(); }).filter(Boolean),
+      ativo: !(ativoTxt === 'NAO' || ativoTxt === 'N' || ativoTxt === 'FALSE' || ativoTxt === '0')
+    });
+  }
+  return saida;
+}
+
 function listarAcessos_() {
   var cache = CacheService.getScriptCache();
   var emCache = cache.get('acessos:v1');
   if (emCache) return JSON.parse(emCache);
 
-  var ss = SpreadsheetApp.openById(obterProp_(PROP.ACESSOS_ID));
-  var sh = ss.getSheetByName(CONFIG.ABA_ACESSOS);
-  if (!sh) throw new Error('Aba "' + CONFIG.ABA_ACESSOS + '" não encontrada na planilha de acessos.');
-  var vals = sh.getDataRange().getDisplayValues();
-  var lista = [];
-  if (vals.length > 1) {
-    var cab = vals[0].map(chaveTexto_);
-    var iNome = cab.indexOf('NOME'), iMail = indiceCab_(cab, ['E-MAIL', 'EMAIL']),
-        iPerfil = cab.indexOf('PERFIL'), iGestor = cab.indexOf('GESTOR'), iAtivo = cab.indexOf('ATIVO');
-    if (iMail < 0 || iPerfil < 0) throw new Error('A aba de acessos precisa das colunas E-mail e Perfil.');
-    for (var r = 1; r < vals.length; r++) {
-      var email = normalizarEmail_(vals[r][iMail]);
-      if (!emailValido_(email)) continue;
-      var perfil = chaveTexto_(vals[r][iPerfil]);
-      if (perfil !== 'DIRETORIA' && perfil !== 'GESTOR') continue;
-      var ativo = iAtivo < 0 ? 'SIM' : chaveTexto_(vals[r][iAtivo]);
-      if (ativo === 'NAO' || ativo === 'N' || ativo === 'FALSE' || ativo === '0') continue;
-      var rotulos = iGestor < 0 ? [] : String(vals[r][iGestor]).split(/[;|,]/).map(function (x) { return x.trim(); }).filter(Boolean);
-      if (perfil === 'GESTOR' && !rotulos.length) continue; // gestor sem equipe definida não entra
-      lista.push({
-        nome: iNome < 0 ? email : String(vals[r][iNome]).trim() || email,
-        email: email,
-        perfil: perfil,
-        gestores: rotulos.map(chaveTexto_),
-        equipes: rotulos
-      });
+  var porEmail = {}, ordem = [];
+  linhasAcessos_().forEach(function (l) {
+    if (!emailValido_(l.email)) return;
+    if (l.perfil !== 'DIRETORIA' && l.perfil !== 'GESTOR') return;
+    if (!l.ativo) return;
+    if (l.perfil === 'GESTOR' && !l.rotulos.length) return; // gestor sem equipe definida não entra
+    var a = porEmail[l.email];
+    if (!a) {
+      a = porEmail[l.email] = { nome: l.nome || l.email, email: l.email, perfil: l.perfil, equipes: [] };
+      ordem.push(l.email);
     }
-  }
+    if (l.perfil === 'DIRETORIA') a.perfil = 'DIRETORIA'; // se o e-mail aparece em mais de uma linha, o maior acesso vale
+    l.rotulos.forEach(function (x) { if (a.equipes.indexOf(x) < 0) a.equipes.push(x); });
+  });
+  var lista = ordem.map(function (e) {
+    var a = porEmail[e];
+    a.gestores = a.equipes.map(chaveTexto_);
+    return a;
+  });
   cache.put('acessos:v1', JSON.stringify(lista), CONFIG.CACHE_ACESSOS_S);
   return lista;
+}
+
+/** Nomes de gestores presentes nas semanas mais recentes (sem o rótulo "sem gestor"). */
+function gestoresDasUltimasSemanas_(ssB, quantas) {
+  var vistos = {}, nomes = [];
+  listarSemanas_(ssB).semanas.slice(0, quantas || 2).forEach(function (sem) {
+    lerSemana_(ssB, sem, false).pessoas.forEach(function (p) {
+      var g = p[2], k = chaveTexto_(g);
+      if (g === ROTULO_SEM_GESTOR || vistos[k]) return;
+      vistos[k] = true; nomes.push(g);
+    });
+  });
+  return nomes.sort(function (a, b) { return chaveTexto_(a) < chaveTexto_(b) ? -1 : 1; });
+}
+
+/**
+ * Garante a aba ACESSOS na planilha de acessos e acrescenta uma linha (sem e-mail) para cada
+ * gestor das últimas semanas que ainda não está na lista. Nunca apaga nem altera linhas existentes.
+ */
+function prepararAcessos_(ssA, ssB, planilhaNova) {
+  var sh = ssA.getSheetByName(CONFIG.ABA_ACESSOS);
+  if (!sh) {
+    var primeira = ssA.getSheets()[0];
+    if (planilhaNova && primeira && primeira.getLastRow() === 0) { primeira.setName(CONFIG.ABA_ACESSOS); sh = primeira; }
+    else sh = ssA.insertSheet(CONFIG.ABA_ACESSOS);
+  }
+  var novoCabecalho = sh.getLastRow() === 0;
+  if (novoCabecalho) sh.appendRow(['Nome', 'E-mail', 'Perfil', 'Gestor', 'Ativo']);
+
+  var jaListados = {};
+  var atuais = sh.getDataRange().getDisplayValues();
+  var cab = atuais.length ? atuais[0].map(chaveTexto_) : [];
+  var iGestor = cab.indexOf('GESTOR');
+  for (var r = 1; r < atuais.length; r++) {
+    if (iGestor < 0) break;
+    String(atuais[r][iGestor]).split(/[;|,]/).forEach(function (x) { if (x.trim()) jaListados[chaveTexto_(x)] = true; });
+  }
+
+  var adicionados = [];
+  if (cab.length === 0 || (cab.indexOf('NOME') === 0 && cab.indexOf('E-MAIL') === 1 && cab.indexOf('PERFIL') === 2 && iGestor === 3 && cab.indexOf('ATIVO') === 4)) {
+    gestoresDasUltimasSemanas_(ssB, 2).forEach(function (nome) {
+      if (jaListados[chaveTexto_(nome)]) return;
+      sh.appendRow([nome, '', 'GESTOR', nome, 'SIM']);
+      adicionados.push(nome);
+    });
+  } else {
+    console.log('A aba ACESSOS tem colunas fora da ordem padrão; nenhum gestor foi acrescentado automaticamente.');
+  }
+
+  if (novoCabecalho || planilhaNova) formatarAcessos_(ssA, sh, planilhaNova);
+  return { adicionados: adicionados };
+}
+
+/** Só aparência (cabeçalho, listas suspensas, instruções). Falhar aqui não atrapalha a instalação. */
+function formatarAcessos_(ssA, sh, escreverInstrucoes) {
+  try {
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#0f172a').setFontColor('#ffffff');
+    var larguras = [220, 280, 120, 300, 80];
+    for (var i = 0; i < larguras.length; i++) sh.setColumnWidth(i + 1, larguras[i]);
+    var perfis = SpreadsheetApp.newDataValidation().requireValueInList(['GESTOR', 'DIRETORIA'], true).setAllowInvalid(false).build();
+    var ativos = SpreadsheetApp.newDataValidation().requireValueInList(['SIM', 'NÃO'], true).setAllowInvalid(false).build();
+    sh.getRange(2, 3, 500, 1).setDataValidation(perfis);
+    sh.getRange(2, 5, 500, 1).setDataValidation(ativos);
+    if (escreverInstrucoes && !ssA.getSheetByName('COMO PREENCHER')) {
+      var ajuda = ssA.insertSheet('COMO PREENCHER');
+      [
+        ['COMO PREENCHER A ABA "ACESSOS"'],
+        [''],
+        ['1. Digite o e-mail de cada gestor na coluna E-mail (pode ser o e-mail pessoal). Linhas sem e-mail ainda não dão acesso a ninguém.'],
+        ['2. Perfil GESTOR: a pessoa vê só a equipe que está na coluna Gestor. O nome deve ser igual ao da planilha de bonificação (acento e maiúsculas não importam).'],
+        ['3. Perfil DIRETORIA: vê todas as equipes. Crie uma linha nova, escolha DIRETORIA e deixe a coluna Gestor em branco.'],
+        ['4. Quem cuida de mais de uma equipe: escreva os nomes separados por ponto e vírgula na coluna Gestor.'],
+        ['5. Para tirar o acesso de alguém: troque Ativo para NÃO ou apague a linha. Vale em até 1 minuto, inclusive para quem já está logado.'],
+        ['6. Depois de preencher, execute verificarAcessos() no Apps Script: ele avisa se algum e-mail ou nome de equipe não confere.'],
+        ['7. Esta planilha é restrita: não compartilhe com os gestores. Ela guarda e-mails e o registro de acessos (aba LOG_ACESSOS).']
+      ].forEach(function (l) { ajuda.appendRow(l); });
+    }
+  } catch (e) {
+    console.error('Formatação da planilha de acessos não aplicada: ' + e);
+  }
+}
+
+/**
+ * Execute no editor depois de preencher os e-mails. Mostra no log quantas pessoas já conseguem
+ * entrar e o que está impedindo as demais (e-mail inválido, equipe com nome diferente da planilha...).
+ */
+function verificarAcessos() {
+  var avisos = [], pendentes = [];
+  var conhecidos = {};
+  var semanasOk = true;
+  try {
+    gestoresDasUltimasSemanas_(abrirBonificacao_(), 2).forEach(function (g) { conhecidos[chaveTexto_(g)] = true; });
+  } catch (e) { semanasOk = false; avisos.push('Não consegui ler as semanas da planilha de bonificação: ' + e.message); }
+
+  var contagem = {};
+  var linhas = linhasAcessos_();
+  linhas.forEach(function (l) {
+    var quem = 'Linha ' + l.linha + (l.nome ? ' (' + l.nome + ')' : '');
+    if (!l.emailBruto) { pendentes.push(quem); return; }
+    if (!emailValido_(l.email)) { avisos.push(quem + ': e-mail inválido "' + l.emailBruto + '".'); return; }
+    contagem[l.email] = (contagem[l.email] || 0) + 1;
+    if (l.perfil !== 'DIRETORIA' && l.perfil !== 'GESTOR') { avisos.push(quem + ': perfil "' + l.perfil + '" não existe (use GESTOR ou DIRETORIA).'); return; }
+    if (!l.ativo) return;
+    if (l.perfil === 'GESTOR' && !l.rotulos.length) { avisos.push(quem + ': gestor sem equipe na coluna Gestor — não consegue entrar.'); return; }
+    if (semanasOk) l.rotulos.forEach(function (x) {
+      if (!conhecidos[chaveTexto_(x)]) avisos.push(quem + ': a equipe "' + x + '" não aparece nas últimas semanas da planilha (confira a grafia). O gestor entraria, mas veria 0 pessoas.');
+    });
+  });
+  Object.keys(contagem).forEach(function (e) {
+    if (contagem[e] > 1) avisos.push('O e-mail ' + e + ' aparece em ' + contagem[e] + ' linhas: as equipes são somadas e, se houver DIRETORIA, ela prevalece.');
+  });
+
+  CacheService.getScriptCache().remove('acessos:v1');
+  var lista = listarAcessos_();
+  var resumo = {
+    podemEntrar: lista.length,
+    diretoria: lista.filter(function (a) { return a.perfil === 'DIRETORIA'; }).length,
+    gestores: lista.filter(function (a) { return a.perfil === 'GESTOR'; }).length,
+    aguardandoEmail: pendentes,
+    avisos: avisos
+  };
+  console.log(JSON.stringify(resumo, null, 2));
+  return resumo;
 }
 
 function indiceCab_(cab, nomes) {
@@ -187,8 +336,15 @@ function validarCodigo_(emailBruto, codigoBruto) {
   };
 }
 
+/** Painéis que este usuário pode abrir. O servidor confere de novo a cada pedido de dados. */
+function paineisDoAcesso_(acesso) {
+  var p = ['semanal'];
+  if (CONFIG.LONGO_PRAZO_ATIVO && acesso.perfil === 'DIRETORIA') p.push('diretoria');
+  return p;
+}
+
 function resumoUsuario_(acesso) {
-  return { nome: acesso.nome, email: acesso.email, perfil: acesso.perfil, equipes: acesso.equipes };
+  return { nome: acesso.nome, email: acesso.email, perfil: acesso.perfil, equipes: acesso.equipes, paineis: paineisDoAcesso_(acesso) };
 }
 
 // ---------- sessão (token assinado, sem estado) ----------

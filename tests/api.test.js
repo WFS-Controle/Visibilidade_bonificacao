@@ -20,6 +20,9 @@ const ACESSOS = [
 
 function novo(opcoes) {
   const amb = criarAmbiente(opcoes);
+  // O painel de longo prazo vem DESLIGADO por padrão (CONFIG.LONGO_PRAZO_ATIVO=false);
+  // os testes dele pedem { longoPrazo: true }.
+  if (opcoes && opcoes.longoPrazo) amb.ctx.CONFIG.LONGO_PRAZO_ATIVO = true;
   const abasB = [
     amb.criarAba('20/06 - 20/07', [['x']], true),
     amb.criarAba('NOVA BONIFICAÇÃO 04/12 - 31/01', abaLongoPrazo()),
@@ -155,7 +158,7 @@ test('gestor com duas equipes vê as duas; sem-gestor só a Diretoria vê', () =
 });
 
 test('painel da Diretoria: matriz, totais e permissão', () => {
-  const a = novo();
+  const a = novo({ longoPrazo: true });
   const d = login(a, 'dira@exemplo.com');
   const r = a.post({ acao: 'diretoria', token: d.token });
   assert.equal(r.ok, true);
@@ -180,7 +183,7 @@ test('painel da Diretoria: matriz, totais e permissão', () => {
 });
 
 test('painel da Diretoria usa a 2ª coluna SETOR quando configurado', () => {
-  const a = novo();
+  const a = novo({ longoPrazo: true });
   a.ctx.CONFIG.OCORRENCIA_COLUNA_SETOR = 2;
   const d = login(a, 'dira@exemplo.com');
   const r = a.post({ acao: 'diretoria', token: d.token, forcar: true });
@@ -204,7 +207,7 @@ test('leitura usa cache e "forcar" respeita o intervalo mínimo de 15 s', () => 
 });
 
 test('qualidade: célula de hora com formato estranho é contada (não some em silêncio)', () => {
-  const a = novo();
+  const a = novo({ longoPrazo: true });
   const s = login(a, 'dira@exemplo.com');
   const ss = a.fn('abrirBonificacao_');
   const sem = ss.getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12')._valores;
@@ -426,4 +429,197 @@ test('o log de acessos é gravado e não contém códigos nem tokens', () => {
   assert.ok(!texto.includes(s.token));
   assert.ok(!texto.includes(codigoDoUltimoEmail(a)));
   assert.match(log[1][0], /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/);
+});
+
+// ---------------------------------------------------------------- longo prazo desligado
+test('longo prazo DESLIGADO (padrão): nem a Diretoria recebe o painel, e o perfil não o anuncia', () => {
+  const a = novo();
+  assert.equal(a.ctx.CONFIG.LONGO_PRAZO_ATIVO, false);
+  const d = login(a, 'dira@exemplo.com');
+  assert.deepEqual(JSON.parse(JSON.stringify(d.usuario.paineis)), ['semanal']);
+  const r = a.post({ acao: 'diretoria', token: d.token });
+  assert.equal(r.ok, false); assert.equal(r.erro, 'painel_indisponivel');
+  assert.ok(!JSON.stringify(r).includes('PESSOA TESTE') && !('setores' in r) && !('kpis' in r));
+  // a leitura da aba de longo prazo nem chega a acontecer
+  assert.ok(!a.armazenamentoCache.has('dir:v1') && ![...a.armazenamentoCache.keys()].some((k) => k.startsWith('dir')));
+  // a semanal continua funcionando normalmente
+  assert.equal(a.post({ acao: 'semanal', token: d.token }).ok, true);
+});
+
+test('longo prazo LIGADO: só a Diretoria o recebe; gestor continua sem acesso', () => {
+  const a = novo({ longoPrazo: true });
+  const d = login(a, 'dira@exemplo.com');
+  assert.deepEqual(JSON.parse(JSON.stringify(d.usuario.paineis)), ['semanal', 'diretoria']);
+  const g = login(a, 'ana@exemplo.com');
+  assert.deepEqual(JSON.parse(JSON.stringify(g.usuario.paineis)), ['semanal']);
+  assert.equal(a.post({ acao: 'diretoria', token: g.token }).erro, 'sem_permissao');
+  assert.equal(a.post({ acao: 'diretoria', token: d.token }).ok, true);
+  assert.ok([...a.armazenamentoCache.keys()].some((k) => k.startsWith('dir')), 'com o painel ligado a aba é lida (e o teste do desligado não é vazio)');
+});
+
+// ---------------------------------------------------------------- lista de acessos
+test('lista de acessos: Perfil em branco vale GESTOR e e-mail repetido soma as equipes', () => {
+  const a = novo();
+  const sh = a.fn('SpreadsheetApp.openById', ID_ACESSOS).getSheetByName('ACESSOS');
+  sh._valores.push(['Fulana', 'fulana@exemplo.com', '', 'ANA GESTORA', '']);            // perfil e ativo em branco
+  sh._valores.push(['Fulana de novo', 'FULANA@exemplo.com', 'GESTOR', 'Bruno Gestor', 'SIM']); // mesmo e-mail, outra equipe
+  const f = login(a, 'fulana@exemplo.com');
+  assert.equal(f.usuario.perfil, 'GESTOR');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.usuario.equipes)), ['ANA GESTORA', 'Bruno Gestor']);
+  const r = a.post({ acao: 'semanal', token: f.token });
+  const gestores = new Set(r.pessoas.map((p) => p.g));
+  assert.deepEqual([...gestores].sort(), ['ANA GESTORA', 'BRUNO GESTOR']);
+});
+
+test('lista de acessos: e-mail em duas linhas, uma DIRETORIA, vale DIRETORIA', () => {
+  const a = novo();
+  const sh = a.fn('SpreadsheetApp.openById', ID_ACESSOS).getSheetByName('ACESSOS');
+  sh._valores.push(['Ana mais alta', 'ana@exemplo.com', 'DIRETORIA', '', 'SIM']);
+  const x = login(a, 'ana@exemplo.com');
+  assert.equal(x.usuario.perfil, 'DIRETORIA');
+});
+
+// ---------------------------------------------------------------- instalar() e verificarAcessos()
+function ambienteDeInstalacao() {
+  const amb = criarAmbiente();
+  const abasB = [
+    amb.criarAba('NOVA BONIFICAÇÃO 04/12 - 31/01', abaLongoPrazo()),
+    amb.criarAba('BONIFICAÇÃO SEMANAL 14/12 A 20/12', abaSemanal(DIAS(14), 1, 120)),
+    amb.criarAba('BONIFICAÇÃO SEMANAL 21/12 A 27/12', abaSemanal(DIAS(21), 2, 200))
+  ];
+  amb.criarPlanilha(ID_BONIF, 'BONIFICAÇÃO TESTE', abasB);
+  amb.ctx.INSTALACAO.PLANILHA_BONIFICACAO_ID = ID_BONIF;
+  return amb;
+}
+const copiaDe = (x) => JSON.parse(JSON.stringify(x));
+
+test('instalar(): cria a planilha de acessos já com os gestores, sem e-mail, e não escreve na bonificação', () => {
+  const a = ambienteDeInstalacao();
+  const antes = copiaDe(a.fn('SpreadsheetApp.openById', ID_BONIF).getSheets().map((s) => s._valores));
+  const r = copiaDe(a.fn('instalar'));
+  assert.equal(r.planilhaAcessosCriada, true);
+  assert.match(r.enderecoAcessos, /^https:\/\/docs\.google\.com\/spreadsheets\/d\/CRIADA_\d+\/edit$/);
+  assert.deepEqual(r.gestoresAdicionados, ['ANA GESTORA', 'BRUNO GESTOR', 'JOSÉ ÂNGELO']); // sem "SEM GESTOR LOCALIZADO"
+  assert.ok(a.propriedades.SEGREDO_SESSAO && a.propriedades.SEGREDO_SESSAO.length >= 64);
+  assert.equal(a.propriedades.PLANILHA_BONIFICACAO_ID, ID_BONIF);
+
+  const idNovo = a.propriedades.PLANILHA_ACESSOS_ID;
+  const ss = a.fn('SpreadsheetApp.openById', idNovo);
+  assert.deepEqual(ss.getSheets().map((s) => s.getName()), ['ACESSOS', 'COMO PREENCHER']);
+  const linhas = copiaDe(ss.getSheetByName('ACESSOS')._valores);
+  assert.deepEqual(linhas[0], ['Nome', 'E-mail', 'Perfil', 'Gestor', 'Ativo']);
+  assert.deepEqual(linhas[1], ['ANA GESTORA', '', 'GESTOR', 'ANA GESTORA', 'SIM']);
+  assert.equal(linhas.length, 4);
+  assert.ok(a.contadores.formatacao > 0, 'aplicou formatação/validação');
+
+  // a planilha de bonificação ficou intacta (nenhuma gravação)
+  const depois = copiaDe(a.fn('SpreadsheetApp.openById', ID_BONIF).getSheets().map((s) => s._valores));
+  assert.deepEqual(depois, antes);
+});
+
+test('instalar(): pode repetir; não duplica gestores nem apaga e-mails já digitados', () => {
+  const a = ambienteDeInstalacao();
+  a.fn('instalar');
+  const sh = a.fn('SpreadsheetApp.openById', a.propriedades.PLANILHA_ACESSOS_ID).getSheetByName('ACESSOS');
+  sh._valores[1][1] = 'ana.pessoal@exemplo.com';
+  sh._valores.push(['Dira', 'dira@exemplo.com', 'DIRETORIA', '', 'SIM']);
+  const segredo = a.propriedades.SEGREDO_SESSAO, id = a.propriedades.PLANILHA_ACESSOS_ID;
+  const r = copiaDe(a.fn('instalar'));
+  assert.deepEqual(r.gestoresAdicionados, []);
+  assert.equal(r.planilhaAcessosCriada, false);
+  assert.equal(a.propriedades.PLANILHA_ACESSOS_ID, id, 'não cria outra planilha');
+  assert.equal(a.propriedades.SEGREDO_SESSAO, segredo, 'não troca o segredo (não derruba sessões)');
+  assert.equal(sh._valores[1][1], 'ana.pessoal@exemplo.com');
+  assert.equal(sh._valores.length, 5);
+});
+
+test('instalar(): um gestor novo na planilha aparece na lista; quem já está (em qualquer linha) não é repetido', () => {
+  const a = ambienteDeInstalacao();
+  a.fn('instalar');
+  const sh = a.fn('SpreadsheetApp.openById', a.propriedades.PLANILHA_ACESSOS_ID).getSheetByName('ACESSOS');
+  sh._valores.splice(2, 1); // alguém apagou a linha do Bruno...
+  sh._valores.push(['Coord.', 'coord@exemplo.com', 'GESTOR', 'jose angelo; bruno gestor', 'SIM']); // ...mas ele está numa equipe múltipla
+  const sem = a.fn('abrirBonificacao_').getSheetByName('BONIFICAÇÃO SEMANAL 21/12 A 27/12')._valores;
+  sem.push(['999', '99999', 'NOVA PESSOA', 'Carla Nova', '1:00:00', '-', '-', '-', '-', '-', '-', '1:00:00', '']);
+  a.avancar(200000);
+  const r = copiaDe(a.fn('instalar'));
+  assert.deepEqual(r.gestoresAdicionados, ['Carla Nova']);
+});
+
+test('instalar(): ID da bonificação em branco ou errado para antes de criar qualquer coisa', () => {
+  const a = ambienteDeInstalacao();
+  a.ctx.INSTALACAO.PLANILHA_BONIFICACAO_ID = 'COLE_AQUI_O_ID_DA_PLANILHA_DE_BONIFICACAO';
+  assert.throws(() => a.fn('instalar'), /Preencha INSTALACAO/);
+  a.ctx.INSTALACAO.PLANILHA_BONIFICACAO_ID = 'ID_QUE_NAO_EXISTE';
+  assert.throws(() => a.fn('instalar'), /Sem acesso/);
+  assert.equal(a.propriedades.PLANILHA_ACESSOS_ID, undefined, 'nenhuma planilha criada');
+  assert.equal(a.propriedades.PLANILHA_BONIFICACAO_ID, undefined);
+});
+
+test('instalar() com planilha de acessos já existente: usa a informada e só acrescenta gestores', () => {
+  const a = ambienteDeInstalacao();
+  a.criarPlanilha('MINHA_LISTA', 'Lista antiga', [a.criarAba('ACESSOS', [
+    ['Nome', 'E-mail', 'Perfil', 'Gestor', 'Ativo'],
+    ['Dira', 'dira@exemplo.com', 'DIRETORIA', '', 'SIM'],
+    ['Ana', 'ana@exemplo.com', 'GESTOR', 'ana gestora', 'SIM']
+  ])]);
+  a.ctx.INSTALACAO.PLANILHA_ACESSOS_ID = 'MINHA_LISTA';
+  const r = copiaDe(a.fn('instalar'));
+  assert.equal(r.planilhaAcessosCriada, false);
+  assert.equal(a.propriedades.PLANILHA_ACESSOS_ID, 'MINHA_LISTA');
+  assert.deepEqual(r.gestoresAdicionados, ['BRUNO GESTOR', 'JOSÉ ÂNGELO']); // Ana já estava
+  const linhas = copiaDe(a.fn('SpreadsheetApp.openById', 'MINHA_LISTA').getSheetByName('ACESSOS')._valores);
+  assert.equal(linhas.length, 5);
+  assert.deepEqual(linhas[1], ['Dira', 'dira@exemplo.com', 'DIRETORIA', '', 'SIM']); // intacta
+});
+
+test('depois do instalar(), basta digitar o e-mail: o gestor entra e vê só a equipe dele', () => {
+  const a = ambienteDeInstalacao();
+  a.fn('instalar');
+  const sh = a.fn('SpreadsheetApp.openById', a.propriedades.PLANILHA_ACESSOS_ID).getSheetByName('ACESSOS');
+  // linhas sem e-mail ainda não dão acesso a ninguém
+  assert.equal(a.post({ acao: 'pedirCodigo', email: 'bruno@exemplo.com' }).ok, true);
+  assert.equal(a.contadores.mailsEnviados, 0);
+  sh._valores[2][1] = 'Bruno@Exemplo.com'; // só o e-mail
+  a.avancar(61000); // a lista fica em cache por 60 s
+  const b = login(a, 'bruno@exemplo.com');
+  assert.equal(b.usuario.perfil, 'GESTOR');
+  const r = a.post({ acao: 'semanal', token: b.token });
+  assert.ok(r.pessoas.length > 0 && r.pessoas.every((p) => p.g === 'BRUNO GESTOR'));
+  assert.equal(a.post({ acao: 'diretoria', token: b.token }).ok, false);
+});
+
+test('verificarAcessos(): aponta e-mail inválido, perfil inexistente, equipe com nome errado e linhas sem e-mail', () => {
+  const a = ambienteDeInstalacao();
+  a.fn('instalar');
+  const sh = a.fn('SpreadsheetApp.openById', a.propriedades.PLANILHA_ACESSOS_ID).getSheetByName('ACESSOS');
+  sh._valores[1][1] = 'ana@exemplo.com';                              // ok
+  sh._valores[2][1] = 'bruno-sem-arroba.exemplo.com';                  // inválido
+  sh._valores.push(['Dira', 'dira@exemplo.com', 'DIRETORIA', '', 'SIM']);
+  sh._valores.push(['Digitou errado', 'erro@exemplo.com', 'GESTOR', 'Anna Gestora', 'SIM']); // equipe inexistente
+  sh._valores.push(['Perfil ruim', 'ruim@exemplo.com', 'CHEFE', 'ANA GESTORA', 'SIM']);
+  sh._valores.push(['Sem equipe', 'seq@exemplo.com', 'GESTOR', '', 'SIM']);
+  sh._valores.push(['Repetida', 'ana@exemplo.com', 'GESTOR', 'BRUNO GESTOR', 'SIM']);
+  const r = copiaDe(a.fn('verificarAcessos'));
+  assert.equal(r.podemEntrar, 3);        // ana (2 linhas somadas), dira, erro (entra, mas vê 0)
+  assert.equal(r.diretoria, 1);
+  assert.equal(r.gestores, 2);
+  assert.equal(r.aguardandoEmail.length, 1); // JOSÉ ÂNGELO ainda sem e-mail
+  const txt = r.avisos.join('\n');
+  assert.match(txt, /e-mail inválido "bruno-sem-arroba\.exemplo\.com"/);
+  assert.match(txt, /perfil "CHEFE" não existe/);
+  assert.match(txt, /equipe "Anna Gestora" não aparece/);
+  assert.match(txt, /sem equipe/);
+  assert.match(txt, /ana@exemplo\.com aparece em 2 linhas/);
+});
+
+test('o log grava data/hora com fuso válido (sem fuso o Apps Script real falha em silêncio)', () => {
+  const a = novo();
+  assert.equal(a.ctx.CONFIG.FUSO, 'America/Sao_Paulo');
+  a.post({ acao: 'pedirCodigo', email: 'ninguem@exemplo.com' });
+  const log = a.fn('SpreadsheetApp.openById', ID_ACESSOS).getSheetByName('LOG_ACESSOS');
+  assert.ok(log && log._valores.length === 2, 'o log foi gravado');
+  a.ctx.CONFIG.FUSO = undefined; // simula o defeito: o mock lança erro como o Google
+  a.post({ acao: 'pedirCodigo', email: 'outro@exemplo.com' });
+  assert.equal(log._valores.length, 2, 'sem fuso a gravação falha, e o teste acima é o que protege contra isso');
 });

@@ -48,6 +48,7 @@ function longoPrazo(qtd) {
 }
 
 const amb = criarAmbiente();
+amb.ctx.CONFIG.LONGO_PRAZO_ATIVO = true; // só para GERAR os dados do painel de longo prazo; o site os serve apenas com ?demo&longo
 const aba = amb.criarAba.bind(amb);
 amb.criarPlanilha('B', 'DEMO', [
   aba('NOVA BONIFICAÇÃO 04/12 - 31/01', longoPrazo(180)),

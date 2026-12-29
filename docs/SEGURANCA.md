@@ -12,6 +12,7 @@
 | Pessoa que saiu continuar com acesso | A lista é consultada **a cada chamada**: remover/desativar derruba a sessão em até 1 min |
 | Gestor ver outra equipe | Filtro no **servidor**; os dados de outras equipes nem chegam ao navegador |
 | Gestor abrir o painel da Diretoria | Recusado no servidor (`sem_permissao`) |
+| Qualquer pessoa pedir o painel de longo prazo enquanto está desligado | Recusado no servidor para todos (`painel_indisponivel`); a aba nem é lida |
 | Ler abas arbitrárias da planilha | O site só pede uma "semana" (padrão `dd/mm-dd/mm`); o servidor só lê abas que seguem o padrão de bonificação |
 | Esgotar a cota de e-mails | Limite por e-mail (3/h) e global (60/h) |
 | XSS / injeção no site | Todo texto da planilha entra por `textContent`; CSP sem scripts/estilos inline nem recursos externos; CSV protegido contra injeção de fórmula |

@@ -14,17 +14,28 @@
  *   Api.gs     doGet / doPost (única porta de entrada)
  */
 
-/** Preencha UMA vez (ou deixe e use o menu) e execute instalar(). */
+/**
+ * Preencha UMA vez e execute instalar().
+ * Só o ID da planilha de bonificação é obrigatório. A planilha de ACESSOS (lista de quem pode
+ * entrar) é criada automaticamente pelo instalar(), já com os nomes dos gestores; depois é só
+ * digitar os e-mails. Se você já tiver uma planilha de acessos, cole o ID dela no segundo campo.
+ */
 var INSTALACAO = {
   // ID da planilha "BONIFICAÇÃO ..." (o trecho entre /d/ e /edit na URL)
   PLANILHA_BONIFICACAO_ID: 'COLE_AQUI_O_ID_DA_PLANILHA_DE_BONIFICACAO',
-  // ID da planilha de ACESSOS (lista de quem pode entrar) — ver docs/GUIA-CONFIGURACAO.md
-  PLANILHA_ACESSOS_ID: 'COLE_AQUI_O_ID_DA_PLANILHA_DE_ACESSOS'
+  // Opcional: deixe como está para o instalar() criar a planilha de acessos.
+  PLANILHA_ACESSOS_ID: ''
 };
 
 var CONFIG = {
-  VERSAO: '1.0.0',
+  VERSAO: '1.1.0',
   NOME_SISTEMA: 'Painel de Bonificação',
+  FUSO: 'America/Sao_Paulo',
+
+  // ---- Painéis disponíveis ----
+  // Longo prazo (Diretoria): DESLIGADO por enquanto. Para ligar, troque para true e faça uma
+  // nova versão da implantação. Com false, nem a Diretoria recebe esse painel.
+  LONGO_PRAZO_ATIVO: false,
 
   // ---- Abas da planilha de bonificação ----
   // Semanais: "BONIFICAÇÃO SEMANAL 21/12 A 27/12" (a comparação ignora acentos e maiúsculas)
@@ -69,29 +80,49 @@ function obterProp_(chave, opcional) {
   return v || '';
 }
 
+function idPreenchido_(v) {
+  return !!v && String(v).indexOf('COLE_AQUI') !== 0;
+}
+
 /**
- * Execute UMA vez no editor (menu Executar > instalar).
- * - grava os IDs das planilhas nas Propriedades do script
+ * Execute UMA vez no editor (menu Executar > instalar). Pode repetir sem risco.
+ * - grava o ID da planilha de bonificação nas Propriedades do script
  * - cria o segredo que assina as sessões (se ainda não existir)
- * - confere se consegue abrir as duas planilhas
+ * - cria a planilha de ACESSOS (se ainda não existir) e coloca nela os gestores encontrados
+ *   nas últimas semanas, sem e-mail: depois é só preencher a coluna E-mail
+ * - mostra no log o endereço da planilha de acessos e um resumo
+ * Nunca grava nada na planilha de bonificação.
  */
 function instalar() {
   var props = PropertiesService.getScriptProperties();
-  var b = INSTALACAO.PLANILHA_BONIFICACAO_ID, a = INSTALACAO.PLANILHA_ACESSOS_ID;
-  if (!b || b.indexOf('COLE_AQUI') === 0) throw new Error('Preencha INSTALACAO.PLANILHA_BONIFICACAO_ID em Config.gs');
-  if (!a || a.indexOf('COLE_AQUI') === 0) throw new Error('Preencha INSTALACAO.PLANILHA_ACESSOS_ID em Config.gs');
+  var b = INSTALACAO.PLANILHA_BONIFICACAO_ID;
+  if (!idPreenchido_(b)) throw new Error('Preencha INSTALACAO.PLANILHA_BONIFICACAO_ID em Config.gs');
+  var ssB = SpreadsheetApp.openById(b); // abre antes de criar qualquer coisa: se o ID estiver errado, para aqui
   props.setProperty(PROP.BONIFICACAO_ID, b);
-  props.setProperty(PROP.ACESSOS_ID, a);
+
   if (!props.getProperty(PROP.SEGREDO)) {
     props.setProperty(PROP.SEGREDO, Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
   }
-  var ssB = SpreadsheetApp.openById(b);
-  var ssA = SpreadsheetApp.openById(a);
+
+  var ssA, criada = false;
+  if (idPreenchido_(INSTALACAO.PLANILHA_ACESSOS_ID)) {
+    ssA = SpreadsheetApp.openById(INSTALACAO.PLANILHA_ACESSOS_ID);
+  } else if (props.getProperty(PROP.ACESSOS_ID)) {
+    ssA = SpreadsheetApp.openById(props.getProperty(PROP.ACESSOS_ID));
+  } else {
+    ssA = SpreadsheetApp.create(CONFIG.NOME_SISTEMA + ' - ACESSOS');
+    criada = true;
+  }
+  props.setProperty(PROP.ACESSOS_ID, ssA.getId());
+  var prep = prepararAcessos_(ssA, ssB, criada);
+
   var resumo = {
     bonificacao: ssB.getName(),
     semanas: listarSemanas_(ssB).semanas.length,
-    acessos: ssA.getName(),
-    abaAcessos: !!ssA.getSheetByName(CONFIG.ABA_ACESSOS),
+    planilhaAcessos: ssA.getName(),
+    enderecoAcessos: ssA.getUrl(),
+    planilhaAcessosCriada: criada,
+    gestoresAdicionados: prep.adicionados,
     emailsRestantesHoje: MailApp.getRemainingDailyQuota()
   };
   console.log(JSON.stringify(resumo));

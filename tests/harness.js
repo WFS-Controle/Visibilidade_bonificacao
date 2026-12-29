@@ -50,7 +50,10 @@ function criarAmbiente(opcoes = {}) {
     newBlob: novoBlob,
     gzip: (blob) => novoBlob(assinado(zlib.gzipSync(deBytes(blob.getBytes()))), 'application/x-gzip', 'd.gz'),
     ungzip: (blob) => novoBlob(assinado(zlib.gunzipSync(deBytes(blob.getBytes())))),
-    formatDate: (d) => {
+    formatDate: (d, fuso, formato) => {
+      // O Apps Script real lança erro com fuso indefinido; o teste precisa pegar isso.
+      if (typeof fuso !== 'string' || !/^[A-Za-z_]+\/[A-Za-z_]+$/.test(fuso)) throw new Error('Fuso inválido: ' + fuso);
+      if (formato !== 'dd/MM/yyyy HH:mm:ss') throw new Error('Formato não simulado: ' + formato);
       const p = new Intl.DateTimeFormat('pt-BR', {
         timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric',
         hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
@@ -79,9 +82,19 @@ function criarAmbiente(opcoes = {}) {
     removeAll: (ks) => ks.forEach((k) => armazenamentoCache.delete(k))
   };
 
+  // Objeto "qualquer método devolve ele mesmo": simula formatação (cor, largura, validação...).
+  const encadeado = () => new Proxy(function () {}, {
+    get: (_, k) => { if (k === 'then') return undefined; contadores.formatacao++; return encadeado(); },
+    apply: () => encadeado()
+  });
+  contadores.formatacao = 0;
+
+  let proximoId = 1;
   const criarPlanilha = (id, nome, abas) => {
     const ss = {
       _id: id,
+      getId: () => id,
+      getUrl: () => 'https://docs.google.com/spreadsheets/d/' + id + '/edit',
       getName: () => nome,
       getSheets: () => abas,
       getSheetByName: (n) => abas.find((s) => s.getName() === n) || null,
@@ -90,14 +103,22 @@ function criarAmbiente(opcoes = {}) {
     bancos[id] = ss;
     return ss;
   };
-  const criarAba = (nome, valores, oculta = false) => ({
-    getName: () => nome,
-    isSheetHidden: () => oculta,
-    getDataRange: () => ({ getDisplayValues: () => valores.map((l) => l.slice()) }),
-    appendRow: (l) => { valores.push(l); },
-    setFrozenRows: () => {},
-    _valores: valores
-  });
+  const criarAba = (nome, valores, oculta = false) => {
+    let nomeAtual = nome;
+    return {
+      getName: () => nomeAtual,
+      setName: (n) => { nomeAtual = n; },
+      isSheetHidden: () => oculta,
+      // como no Google: aba vazia devolve uma célula vazia
+      getDataRange: () => ({ getDisplayValues: () => (valores.length ? valores.map((l) => l.slice()) : [['']]) }),
+      getLastRow: () => valores.length,
+      appendRow: (l) => { valores.push(l); },
+      setFrozenRows: () => {},
+      setColumnWidth: () => {},
+      getRange: () => encadeado(),
+      _valores: valores
+    };
+  };
 
   const ctx = vm.createContext({
     console: { log() {}, error() {}, warn() {} },
@@ -115,7 +136,11 @@ function criarAmbiente(opcoes = {}) {
       sendEmail: (o) => { contadores.mailsEnviados++; saidaEmails.push(o); },
       getRemainingDailyQuota: () => (opcoes.cotaEmail != null ? opcoes.cotaEmail : 100)
     },
-    SpreadsheetApp: { openById: (id) => { if (!bancos[id]) throw new Error('Sem acesso à planilha ' + id); return bancos[id]; } },
+    SpreadsheetApp: {
+      openById: (id) => { if (!bancos[id]) throw new Error('Sem acesso à planilha ' + id); return bancos[id]; },
+      create: (nome) => criarPlanilha('CRIADA_' + proximoId++, nome, [criarAba('Página1', [])]),
+      newDataValidation: () => encadeado()
+    },
     ContentService: {
       MimeType: { JSON: 'application/json' },
       createTextOutput: (s) => ({ getContent: () => s, setMimeType() { return this; } })

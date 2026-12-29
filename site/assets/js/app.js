@@ -37,8 +37,10 @@ function mostrarApp(usuario) {
   if (telaAtual && telaAtual.parar) telaAtual.parar();
   limpar(raiz);
   const diretoria = usuario.perfil === 'DIRETORIA';
+  // Quais painéis existem vem do servidor (usuario.paineis); o servidor confere de novo a cada pedido.
+  const paineis = Array.isArray(usuario.paineis) ? usuario.paineis : ['semanal'];
   const abas = [['semanal', 'Bonificação semanal']];
-  if (diretoria) abas.push(['diretoria', 'Longo prazo (Diretoria)']);
+  if (paineis.includes('diretoria')) abas.push(['diretoria', 'Longo prazo (Diretoria)']);
   const inicial = () => (abas.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : 'semanal');
   let atual = inicial();
   const conteudo = h('main', { class: 'pagina', id: 'conteudo' });

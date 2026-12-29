@@ -6,7 +6,7 @@ acesso individual por e-mail e cada gestor vendo só a própria equipe.
 
 | Quem | O que vê |
 |---|---|
-| **Diretoria** | Bonificação semanal de toda a operação + painel de longo prazo (status de entregas por setor e turno) |
+| **Diretoria** | Bonificação semanal de toda a operação. O painel de longo prazo (status de entregas por setor e turno) está pronto, porém **desligado** (`LONGO_PRAZO_ATIVO` em `Config.gs`) |
 | **Gestor** | Bonificação semanal **somente da(s) equipe(s) dele** |
 
 ## Como funciona
