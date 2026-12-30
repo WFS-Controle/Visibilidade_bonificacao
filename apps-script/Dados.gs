@@ -41,19 +41,38 @@ function listarSemanas_(ss) {
   return { semanas: semanas, padrao: semanas.length ? semanas[0].id : null };
 }
 
+/**
+ * Lista de semanas com cache curto: com o cache quente, atender o painel nem precisa abrir a planilha.
+ * `abrir` é uma função que devolve a planilha. "Atualizar" (forcar) relê a lista, no máximo a cada 15 s,
+ * para uma aba nova aparecer na hora.
+ */
+function semanasEmCache_(abrir, forcar) {
+  var cache = CacheService.getScriptCache();
+  var bruto = cache.get('semanas:v1');
+  if (bruto) {
+    try {
+      var c = JSON.parse(bruto);
+      if (!forcar || (Date.now() - c.lidoEm) < 15000) return c.lista;
+    } catch (e) { /* cache inválido: relê */ }
+  }
+  var lista = listarSemanas_(abrir());
+  cache.put('semanas:v1', JSON.stringify({ lista: lista, lidoEm: Date.now() }), CONFIG.CACHE_DADOS_S);
+  return lista;
+}
+
 function rotuloGestor_(g) {
   var t = String(g == null ? '' : g).replace(/\s+/g, ' ').trim();
   if (!t || chaveTexto_(t).indexOf('NAO LOCALIZADO') >= 0) return ROTULO_SEM_GESTOR;
   return t;
 }
 
-/** Lê uma aba semanal e devolve registros compactos (com cache). */
+/** Lê uma aba semanal e devolve registros compactos (com cache). `ss` pode ser a planilha ou uma função que a abre (só é chamada se o cache não bastar). */
 function lerSemana_(ss, semana, forcar) {
   var chave = 'sem:' + semana.id;
   var emCache = cacheGetLargo_(chave);
   if (emCache && (!forcar || (Date.now() - emCache.lidoEm) < 15000)) return emCache; // "Atualizar" no máx. a cada 15 s
 
-  var sh = ss.getSheetByName(semana.aba);
+  var sh = (typeof ss === 'function' ? ss() : ss).getSheetByName(semana.aba);
   if (!sh) throw new Error('Aba da semana não encontrada: ' + semana.aba);
   var vals = sh.getDataRange().getDisplayValues();
   if (!vals.length) throw new Error('Aba vazia: ' + semana.aba);
@@ -136,14 +155,167 @@ function montarSemanal_(dados, acesso) {
 }
 
 function obterSemanal_(semanaId, forcar, acesso) {
-  var ss = abrirBonificacao_();
-  var lista = listarSemanas_(ss);
+  var ss = null;
+  var abrir = function () { return ss || (ss = abrirBonificacao_()); };   // só abre a planilha se o cache não bastar
+  var lista = semanasEmCache_(abrir, forcar);
   var id = semanaId || lista.padrao;
   var alvo = lista.semanas.filter(function (s) { return s.id === id; })[0];
   if (!alvo) return { ok: false, erro: 'semana_invalida', mensagem: 'Semana não encontrada.' };
-  var painel = montarSemanal_(lerSemana_(ss, alvo, forcar), acesso);
+  var painel = montarSemanal_(lerSemana_(abrir, alvo, forcar), acesso);
   painel.semanas = lista.semanas.map(function (s) { return { id: s.id, rotulo: s.rotulo }; });
+  // O painel NUNCA espera pela leitura da TOTAL HE (lenta): se as horas não autorizadas já estão em cache, vão junto;
+  // se não, o site recebe { pendente: true } e busca à parte (ação "naoAutorizadas") enquanto já mostra o painel.
+  painel.naoAutorizadas = naoAutorizadasProntas_(alvo.id, forcar, acesso);
   return painel;
+}
+
+/** Só olha o cache (nunca lê a planilha). "Atualizar" (forcar) também devolve pendente, para o site buscar de novo. */
+function naoAutorizadasProntas_(semanaId, forcar, acesso) {
+  try {
+    var emCache = forcar ? null : cacheGetLargo_('na:v1');
+    return emCache ? montarNaoAutorizadas_(emCache, semanaId, acesso) : { pendente: true };
+  } catch (e) {
+    console.error('Horas não autorizadas (cache): ' + (e && e.stack ? e.stack : e));
+    return { pendente: true };
+  }
+}
+
+/** Ação "naoAutorizadas": lê (ou pega do cache) e devolve só o card da semana, com o mesmo recorte por perfil. */
+function obterNaoAutorizadas_(semanaId, forcar, acesso) {
+  var ss = null;
+  var abrir = function () { return ss || (ss = abrirBonificacao_()); };
+  var lista = semanasEmCache_(abrir, false);
+  var id = semanaId || lista.padrao;
+  var alvo = lista.semanas.filter(function (s) { return s.id === id; })[0];
+  if (!alvo) return { ok: false, erro: 'semana_invalida', mensagem: 'Semana não encontrada.' };
+  return { ok: true, semana: { id: alvo.id, rotulo: alvo.rotulo }, naoAutorizadas: naoAutorizadasDaSemana_(abrir, alvo.id, forcar, acesso) };
+}
+
+// ---------- horas extras NÃO AUTORIZADAS (aba TOTAL HE) ----------
+/**
+ * A aba semanal só soma as horas autorizadas; os lançamentos com motivo "HORA EXTRA NÃO AUTORIZADA" ficam
+ * só na aba bruta TOTAL HE (uma linha por lançamento). Esta leitura (SOMENTE LEITURA) guarda, em cache,
+ * apenas esses lançamentos: [matrícula, nome, gestor, "dd/mm/aaaa", segundos, ilegível(0/1)].
+ */
+function ehNaoAutorizada_(motivo) {
+  var m = String(motivo == null ? '' : motivo);
+  return m.length > 8 && /AUTORIZAD/i.test(m) && chaveTexto_(m).indexOf('NAO AUTORIZAD') >= 0;
+}
+
+function lerNaoAutorizadas_(abrir, forcar) {
+  var chave = 'na:v1';
+  var emCache = cacheGetLargo_(chave);
+  if (emCache && (!forcar || (Date.now() - emCache.lidoEm) < 15000)) return emCache;
+
+  var sh = abrir().getSheetByName(CONFIG.ABA_TOTAL_HE);
+  if (!sh) throw new Error('Aba não encontrada: ' + CONFIG.ABA_TOTAL_HE);
+  var ultima = sh.getLastRow(), colunas = sh.getLastColumn();
+  if (ultima < 1 || colunas < 1) throw new Error('Aba vazia: ' + CONFIG.ABA_TOTAL_HE);
+  var cab = sh.getRange(1, 1, 1, colunas).getDisplayValues()[0].map(chaveTexto_);
+  var iMat = cab.indexOf('MATRICULA'), iNome = cab.indexOf('COLABORADOR'), iData = cab.indexOf('DATA DE REFERENCIA'),
+      iTot = cab.indexOf('TOTAL'), iMot = cab.indexOf('MOTIVO'), iGest = cab.indexOf('GESTOR');
+  if (iMat < 0 || iNome < 0 || iData < 0 || iTot < 0 || iMot < 0 || iGest < 0) {
+    throw new Error('Layout inesperado na aba ' + CONFIG.ABA_TOTAL_HE + ' (esperado: Matrícula, Colaborador, Data de referência, Total, Motivo, Gestor).');
+  }
+
+  var registros = [];
+  if (ultima > 1) {
+    // UMA leitura só, de B a Q (as 6 colunas que interessam e as do meio). No Google cada leitura custa de 4 a 7 s
+    // com ~47 mil linhas, quase igual para 1 ou 16 colunas: ler coluna por coluna levava ~28 s; em bloco, ~7 s.
+    var cols = [iMat, iNome, iData, iTot, iMot, iGest];
+    var c0 = Math.min.apply(null, cols), c1 = Math.max.apply(null, cols);
+    var bloco = sh.getRange(2, c0 + 1, ultima - 1, c1 - c0 + 1).getDisplayValues();
+    for (var r = 0; r < bloco.length; r++) {
+      var l = bloco[r];
+      if (!ehNaoAutorizada_(l[iMot - c0])) continue;
+      registros.push([
+        String(l[iMat - c0]).trim(), String(l[iNome - c0]).trim(), rotuloGestor_(l[iGest - c0]),
+        String(l[iData - c0]).trim(), parseDuracao_(l[iTot - c0]), duracaoLegivel_(l[iTot - c0]) ? 0 : 1
+      ]);
+    }
+  }
+  var dados = { registros: registros, lidoEm: Date.now() };
+  cachePutLargo_(chave, dados, CONFIG.CACHE_DADOS_S);
+  return dados;
+}
+
+/** "dd/mm/aaaa" (com ou sem zero à esquerda) => "dd/mm/aaaa" padronizado, ou null. */
+function chaveData_(texto) {
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(texto == null ? '' : texto).trim());
+  return m ? pad2_(+m[1]) + '/' + pad2_(+m[2]) + '/' + m[3] : null;
+}
+
+/**
+ * Datas (dd/mm/aaaa) de uma semana a partir do id "ddmm-ddmm". O nome da aba não tem ano: usa-se o ano em que a
+ * semana já começou (uma semana que "começaria" daqui a mais de 8 dias é do ano anterior). Vale na virada dez -> jan.
+ */
+function datasDaSemanaId_(semanaId, hoje) {
+  var m = /^(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(String(semanaId));
+  var chaves = {};
+  if (!m) return chaves;
+  var di = +m[1], mi = +m[2], df = +m[3], mf = +m[4];
+  var ano = hoje.getFullYear();
+  if (new Date(ano, mi - 1, di).getTime() > hoje.getTime() + 8 * 86400000) ano--;
+  var fim = new Date(mf < mi ? ano + 1 : ano, mf - 1, df).getTime();
+  var dia = new Date(ano, mi - 1, di);
+  for (var i = 0; i < 14 && dia.getTime() <= fim; i++) {
+    chaves[pad2_(dia.getDate()) + '/' + pad2_(dia.getMonth() + 1) + '/' + dia.getFullYear()] = true;
+    dia = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() + 1);
+  }
+  return chaves;
+}
+
+/** Soma por colaborador na semana, já recortada pelo perfil (gestor vê só a própria equipe). */
+function montarNaoAutorizadas_(dados, semanaId, acesso) {
+  var datas = datasDaSemanaId_(semanaId, new Date());
+  var todos = acesso.perfil === 'DIRETORIA';
+  var porPessoa = {}, ordem = [], horas = 0, lancamentos = 0;
+  dados.registros.forEach(function (r) {
+    var dia = chaveData_(r[3]);
+    if (!dia || !datas[dia]) return;
+    if (!todos && acesso.gestores.indexOf(chaveTexto_(r[2])) < 0) return;
+    var k = r[0] || ('SEM-MATRICULA:' + chaveTexto_(r[1]));
+    var p = porPessoa[k];
+    if (!p) { p = porPessoa[k] = { m: r[0], n: r[1], g: r[2], t: 0, l: 0 }; ordem.push(k); }
+    p.t += r[4]; p.l++;
+    horas += r[4]; lancamentos++;
+  });
+  var pessoas = ordem.map(function (k) { return porPessoa[k]; }).filter(function (p) { return p.t > 0; })
+    .sort(function (a, b) { return b.t - a.t || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0); });
+  return { disponivel: true, pessoas: pessoas, horas: horas, lancamentos: lancamentos };
+}
+
+/** Nunca derruba o painel semanal: se a leitura falhar, o painel vem sem esse campo, com um aviso. */
+function naoAutorizadasDaSemana_(abrir, semanaId, forcar, acesso) {
+  try {
+    return montarNaoAutorizadas_(lerNaoAutorizadas_(abrir, forcar), semanaId, acesso);
+  } catch (e) {
+    console.error('Horas não autorizadas indisponíveis: ' + (e && e.stack ? e.stack : e));
+    return { disponivel: false, mensagem: 'Não foi possível carregar as horas não autorizadas agora. Tente atualizar em instantes.' };
+  }
+}
+
+/**
+ * Pré-carga (tela de login): deixa em cache a lista de semanas, a semana padrão, as horas não autorizadas e a
+ * lista de acessos, para o painel abrir rápido logo depois do login. NÃO devolve dado nenhum.
+ * Relê a planilha se o que está em cache já tem mais de AQUECER_RENOVAR_S segundos (o cache vale CACHE_DADOS_S).
+ */
+function aquecerDados_() {
+  var ss = null;
+  var abrir = function () { return ss || (ss = abrirBonificacao_()); };
+  var velho = function (c) { return !c || (Date.now() - c.lidoEm) > CONFIG.AQUECER_RENOVAR_S * 1000; };
+  var tentar = function (nome, f) { try { f(); } catch (e) { console.error('Pré-carga (' + nome + '): ' + (e && e.message ? e.message : e)); } };
+
+  tentar('acessos', function () { listarAcessos_(); });
+  var lista = null;
+  tentar('semanas', function () {
+    var bruto = CacheService.getScriptCache().get('semanas:v1');
+    var c = null; try { c = bruto ? JSON.parse(bruto) : null; } catch (e) { c = null; }
+    lista = semanasEmCache_(abrir, velho(c));
+  });
+  var alvo = lista && lista.semanas.filter(function (s) { return s.id === lista.padrao; })[0];
+  if (alvo) tentar('semana', function () { lerSemana_(abrir, alvo, velho(cacheGetLargo_('sem:' + alvo.id))); });
+  tentar('nao autorizadas', function () { lerNaoAutorizadas_(abrir, velho(cacheGetLargo_('na:v1'))); });
 }
 
 // ---------- longo prazo (Diretoria) ----------

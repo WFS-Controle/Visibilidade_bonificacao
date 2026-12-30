@@ -332,7 +332,13 @@ table.dados .cen { text-align: center; }
 table.dados td.nome { font-weight: 600; max-width: 250px; overflow: hidden; text-overflow: ellipsis; }
 table.dados td.mut, .mut { color: var(--muted); }
 table.dados tfoot td { font-weight: 800; background: var(--surface-2); border-top: 1px solid var(--line); border-bottom: 0; }
+.card--na .tabela-cx { margin-top: 12px; }
+.card--na .card__corpo .faixa { margin-bottom: 0; }
+.tabela-cx--rolagem { max-height: 21rem; overflow: auto; border-top: 1px solid var(--line-2); }
+.card--na tfoot td { position: sticky; bottom: 0; background: var(--surface-2); font-weight: 700; border-top: 1px solid var(--line-2); }
 .vazio { padding: 42px 20px; text-align: center; color: var(--muted); }
+.vazio--ok { padding: 28px 20px 30px; }
+.vazio--ok .ico { color: var(--ok); display: block; margin: 0 auto 8px; }
 .vazio b { display: block; color: var(--ink-2); font-size: 15px; margin-bottom: 4px; }
 
 .calor { text-align: center; font-variant-numeric: tabular-nums; font-size: 12.5px; min-width: 46px; padding-left: 4px !important; padding-right: 4px !important; }
@@ -412,6 +418,7 @@ dialog.gaveta::backdrop { background: rgba(14, 17, 24, .45); backdrop-filter: bl
 @keyframes brilho { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .esq-kpi { height: 92px; }
 .esq-bloco { height: 260px; margin-bottom: 14px; }
+.esq-na { height: 120px; }
 .faixa { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; margin-bottom: 16px; font-size: 14px; }
 .faixa--erro { background: var(--bad-soft); color: var(--bad); }
 .faixa--aviso { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
@@ -484,6 +491,7 @@ dialog.gaveta::backdrop { background: rgba(14, 17, 24, .45); backdrop-filter: bl
   .grade-2 { grid-template-columns: 1fr 1fr; }
   .ranking { grid-template-columns: 1fr 1fr; }
   table.dados th { position: static; }
+  .tabela-cx--rolagem { max-height: none; overflow: visible; }
   table.dados tr { break-inside: avoid; }
   .grupo > summary .ico { display: none; }
 }

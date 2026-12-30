@@ -57,6 +57,7 @@ Você vai usar **a conta Google que é dona das planilhas** (ela também envia o
 | Quero… | Como |
 |---|---|
 | **Atualizar os números** | Rode o Colab como sempre. O painel lê a planilha: abre com os dados novos (cache de até 2 min) ou use **Atualizar**. |
+| **Ver horas não autorizadas** | Vêm da aba `TOTAL HE` (coluna *Motivo* = `HORA EXTRA NÃO AUTORIZADA`, datas em `dd/mm/aaaa`, coluna *Gestor*). Aparecem no card **Horas extras não autorizadas** da semana escolhida (o card pode aparecer 5 a 10 s depois do painel quando ninguém abriu o site há alguns minutos); não somam nos totais do painel. Se a aba `TOTAL HE` mudar de nome ou de colunas, o card avisa que não conseguiu carregar e o resto do painel segue normal (nome em `Config.gs → ABA_TOTAL_HE`). |
 | **Nova semana** | Crie a aba `BONIFICAÇÃO SEMANAL dd/mm A dd/mm`. Ela aparece sozinha no seletor (a mais recente abre primeiro). O nome precisa seguir esse padrão. |
 | **Ligar o painel de longo prazo (Diretoria)** | Está **desligado**. Para ligar: `Config.gs → LONGO_PRAZO_ATIVO: true` e criar **nova versão** da implantação. Só a Diretoria o recebe. Antes, confira os itens da lista abaixo. |
 | **Nova campanha de longo prazo** | A aba que começa com `NOVA BONIFICAÇÃO` e tem a data de início mais recente é usada. Para fixar uma: *Configurações do projeto → Propriedades do script →* `ABA_LONGO_PRAZO` = nome exato da aba. |

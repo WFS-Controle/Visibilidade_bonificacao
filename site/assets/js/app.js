@@ -28,13 +28,16 @@ function desenharBotaoTema() {
 function mostrarLogin(aviso) {
   if (telaAtual && telaAtual.parar) telaAtual.parar();
   limpar(raiz);
-  telaAtual = telaLogin({ aoEntrar: (usuario) => mostrarApp(usuario), aviso });
+  telaAtual = telaLogin({ aoEntrar: (usuario, semanal) => mostrarApp(usuario, semanal), aviso });
   raiz.append(telaAtual);
 }
 
-function mostrarApp(usuario) {
+/* semanalPronto: painel da semana padrão que a API já entregou junto com o login (usado uma única vez). */
+function mostrarApp(usuario, semanalPronto) {
   if (telaAtual && telaAtual.parar) telaAtual.parar();
   limpar(raiz);
+  let pronto = semanalPronto || null;
+  const pegarPronto = () => { const x = pronto; pronto = null; return x; };
   const diretoria = usuario.perfil === 'DIRETORIA';
   // Quais painéis existem vem do servidor (usuario.paineis); o servidor confere de novo a cada pedido.
   const paineis = Array.isArray(usuario.paineis) ? usuario.paineis : ['semanal'];
@@ -64,7 +67,7 @@ function mostrarApp(usuario) {
     if (abas.length > 1) conteudo.append(nav);
     conteudo.append(atual === 'diretoria'
       ? painelDiretoria({ buscar: (forcar) => API.diretoria(forcar) })
-      : painelSemanal({ buscar: (semana, forcar) => API.semanal(semana, forcar), usuario }),
+      : painelSemanal({ buscar: (semana, forcar) => API.semanal(semana, forcar), buscarNa: (semana, forcar) => API.naoAutorizadas(semana, forcar), usuario, inicial: pegarPronto() }),
     h('footer', { class: 'rodape' }, logoCheia(),
       h('div', { class: 'rodape__txt' },
         h('span', {}, 'Horas extras conforme dados recebidos do Nexti, lidos da planilha de bonificação.'),

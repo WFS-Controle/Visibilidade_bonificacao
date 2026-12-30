@@ -63,6 +63,16 @@ async function entrar(p, url, email, codigo) {
     await p.evaluate(() => { document.querySelector('#codigo').value = ''; });
     await p.type('#codigo', '12345678');
     await p.waitForSelector('.grade-kpi .kpi__valor');
+    // pré-carga: o site "esquenta" a API assim que a tela de login abre (antes de qualquer pedido de código) e o
+    // login já traz o painel, sem uma segunda chamada de dados
+    const chamadas = await p.evaluate(() => window.__demo);
+    assert.equal(chamadas[0], 'aquecer', 'a 1ª chamada ao abrir o login é a pré-carga: ' + chamadas.join(','));
+    assert.ok(chamadas.indexOf('aquecer') < chamadas.indexOf('pedirCodigo'), 'pré-carga antes do pedido de código');
+    assert.ok(chamadas.includes('entrar'));
+    assert.equal(chamadas.filter((x) => x === 'semanal').length, 0, 'o painel veio junto do login: nenhuma chamada "semanal": ' + chamadas.join(','));
+    assert.equal(chamadas.filter((x) => x === 'perfil').length, 0);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.esqueleto').length), 0, 'sem tela de carregamento');
+    assert.equal(await p.evaluate(() => (sessionStorage.getItem('painel.sessao') || '').includes('pessoas')), false, 'o painel não é guardado no navegador');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.abas--pagina').length), 0, 'com um só painel não há abas de página');
     await p.evaluate(() => { location.hash = '#diretoria'; });
     await p.reload({ waitUntil: 'networkidle0' });
@@ -82,20 +92,57 @@ async function entrar(p, url, email, codigo) {
     assert.equal(datas.length, 7);
     assert.ok(datas.every((d) => /^\d{2}\/\d{2}$/.test(d)), 'datas no formato dd/mm: ' + datas.join(','));
     // colunas da tabela também mostram datas reais
-    const colunas = await p.evaluate(() => [...document.querySelectorAll('table.dados thead th .th-dia')].map((e) => e.firstChild.textContent));
+    const colunas = await p.evaluate(() => [...document.querySelectorAll('table.dados:not(.dados--na) thead th .th-dia')].map((e) => e.firstChild.textContent));
     assert.deepEqual(colunas, datas);
     // faixas de horas extras (no lugar do antigo gráfico de 0–7 dias): 7 faixas na semana, 6 por dia
     assert.equal(await p.evaluate(() => document.querySelectorAll('.faixas__linha').length), 7);
     const somaFaixas = await p.evaluate(() => [...document.querySelectorAll('.faixas__linha b')].reduce((s, b) => s + Number(b.textContent.replace(/\./g, '')), 0));
     assert.equal(somaFaixas, await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), 'faixas somam o total de colaboradores');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.faixas__fato, .fato').length), 3);
+    // horas extras NÃO AUTORIZADAS: só matrícula, nome e horas; segue o filtro de gestor
+    const dadosDemo = await p.evaluate(async () => (await fetch('demo/dados.json')).json());
+    const naDiretoria = dadosDemo.semanal.DIRETORIA['2112-2712'].naoAutorizadas;
+    assert.equal(naDiretoria.disponivel, true);
+    assert.ok(naDiretoria.pessoas.length >= 5, 'o demo tem casos');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.card--na').length), 1);
+    assert.equal(await p.$eval('.card--na .card__titulo', (e) => e.textContent), 'Horas extras não autorizadas');
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na thead th')].map((e) => e.textContent)), ['Matrícula', 'Nome', 'Horas não autorizadas']);
+    const hm = (s) => Math.floor(s / 3600) + ':' + String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const linhasNa = async () => p.evaluate(() => [...document.querySelectorAll('.card--na tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent)));
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'lista = a da API, maior primeiro');
+    const horasOrdem = naDiretoria.pessoas.map((x) => x.t);
+    assert.deepEqual(horasOrdem, [...horasOrdem].sort((a, b) => b - a));
+    assert.match(await p.$eval('.card--na .badge', (e) => e.textContent), new RegExp(naDiretoria.pessoas.length + ' colaboradores · ' + hm(naDiretoria.horas) + 'h'));
+    assert.equal(await p.$eval('.card--na tfoot td:last-child', (e) => e.textContent), hm(naDiretoria.horas), 'total do rodapé');
+    assert.ok(!/gestor/i.test(await p.$eval('.card--na thead', (e) => e.textContent)), 'sem coluna de gestor');
+    assert.equal(await p.evaluate(() => document.querySelector('.card--na').previousElementSibling === null && document.querySelector('.card--na').parentElement.previousElementSibling.classList.contains('grade-2')), true, 'o card fica logo abaixo dos gráficos');
+    // com um gestor filtrado, só as pessoas dele
+    const gOpt = await p.evaluate(() => { const o = document.querySelectorAll('select[aria-label="Filtrar por gestor"] option')[1]; return { v: o.value, t: o.textContent }; });
+    await p.select('select[aria-label="Filtrar por gestor"]', gOpt.v);
+    await p.waitForSelector('.filtro-ativo');
+    const chaveG = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const doGestor = naDiretoria.pessoas.filter((x) => chaveG(x.g) === gOpt.v);
+    assert.deepEqual(await linhasNa(), doGestor.map((x) => [x.m, x.n, hm(x.t)]), 'o card acompanha o filtro de gestor');
+    if (!doGestor.length) assert.match(await p.$eval('.card--na', (e) => e.textContent), /Nenhuma hora extra não autorizada/);
+    await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
+    await p.waitForFunction(() => !document.querySelector('.filtro-ativo'));
+    assert.equal((await linhasNa()).length, naDiretoria.pessoas.length, 'limpar o filtro volta à lista inteira');
+    // "Atualizar" busca de novo na API (só aí aparece uma chamada "semanal")
+    const semanaisAntes = await p.evaluate(() => window.__demo.filter((x) => x === 'semanal').length);
+    await p.evaluate(() => [...document.querySelectorAll('.acoes .btn')].find((b) => b.textContent.includes('Atualizar')).click());
+    await p.waitForFunction((n) => window.__demo.filter((x) => x === 'semanal').length === n + 1, {}, semanaisAntes);
+    await p.waitForSelector('.grade-kpi .kpi__valor');
+    // "Atualizar" relê tudo: o card das horas não autorizadas é buscado de novo, à parte, e volta preenchido
+    await p.waitForFunction(() => window.__demo.includes('naoAutorizadas'));
+    await p.waitForSelector('.card--na tbody tr');
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'depois de Atualizar a lista é a mesma');
     // o botão "Por dia" não existe mais: o filtro de dias fica dentro do próprio gráfico de faixas
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('.pilula')].some((b) => b.textContent === 'Por dia')), false);
     assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:nth-child(2) .dias-filtro').length), 1, 'filtro de dias dentro do gráfico');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.ferramentas .dias-filtro').length), 0, 'não há filtro de dias na barra da tabela');
     const card = '.grade-2 .card:nth-child(2)';
     const kpiAntes = await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent);
-    const linhasTabela = await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length);
+    const linhasTabela = await p.evaluate(() => document.querySelectorAll('table.dados:not(.dados--na) tbody tr').length);
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'menu de dias começa fechado');
     await p.click(card + ' .dias-filtro > button');
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), false);
@@ -118,8 +165,8 @@ async function entrar(p, url, email, codigo) {
     assert.ok(soma2 >= Math.max(dias[0].qtd, dias[1].qtd) && soma2 <= dias[0].qtd + dias[1].qtd, 'cada colaborador entra uma vez');
     // o resto da tela continua sendo da semana inteira
     assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), kpiAntes, 'indicadores não mudam com o filtro do gráfico');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados thead th .th-dia').length), 7, 'tabela continua com os 7 dias');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), linhasTabela);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados:not(.dados--na) thead th .th-dia').length), 7, 'tabela continua com os 7 dias');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados:not(.dados--na) tbody tr').length), linhasTabela);
     assert.equal(await p.evaluate(() => document.querySelectorAll('.filtro-ativo').length), 0, 'sem aviso de filtro ativo');
     await p.keyboard.press('Escape');
     assert.equal(await p.evaluate(() => document.querySelector('.dias-menu').hidden), true, 'Esc fecha o menu');
@@ -157,13 +204,32 @@ async function entrar(p, url, email, codigo) {
     assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => Number(e.textContent.replace(/\./g, ''))), qtdOpcao, 'KPI acompanha o gestor filtrado');
     assert.notEqual(antes, String(qtdOpcao));
     assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 0, 'ranking de equipes some quando há um gestor filtrado');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados tbody tr').length), Math.min(50, qtdOpcao), 'a tabela mostra só a equipe filtrada');
-    assert.equal(await p.evaluate(() => [...document.querySelectorAll('table.dados thead th')].some((th) => th.textContent.startsWith('Gestor'))), false, 'coluna Gestor some com o filtro');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('table.dados:not(.dados--na) tbody tr').length), Math.min(50, qtdOpcao), 'a tabela mostra só a equipe filtrada');
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll('table.dados:not(.dados--na) thead th')].some((th) => th.textContent.startsWith('Gestor'))), false, 'coluna Gestor some com o filtro');
     assert.match(await p.$eval('.filtro-ativo', (e) => e.textContent), /Exibindo somente a equipe de/);
     await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
     await p.waitForSelector('.grade-kpi');
     assert.equal(await p.$eval('.grade-kpi .kpi__valor', (e) => e.textContent), antes, 'limpar filtro volta ao total');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.ranking').length), 1, 'ranking de equipes volta');
+
+    // 2c) Cache frio na API (?na=tarde): o painel aparece SEM esperar e o card chega depois, preenchido
+    await entrar(p, url + '&na=tarde', 'diretoria@demo.exemplo', '12345678');
+    await p.waitForSelector('.grade-kpi .kpi__valor');
+    const antesDoCard = await p.evaluate(() => ({ kpi: !!document.querySelector('.grade-kpi .kpi__valor'), carregando: !!document.querySelector('.card--na[aria-busy="true"] .esq-na'), tabela: !!document.querySelector('.card--na tbody tr') }));
+    assert.deepEqual(antesDoCard, { kpi: true, carregando: true, tabela: false }, 'painel pronto e card "carregando" enquanto a TOTAL HE é lida');
+    assert.match(await p.$eval('.card--na .card__sub', (e) => e.textContent), /Carregando os lançamentos da semana/);
+    await p.waitForSelector('.card--na tbody tr');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.card--na[aria-busy]').length), 0);
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'o card preenchido depois é igual ao que viria junto');
+    const chamadasTarde = await p.evaluate(() => window.__demo);
+    assert.equal(chamadasTarde.filter((x) => x === 'naoAutorizadas').length, 1, 'uma única chamada à parte: ' + chamadasTarde.join(','));
+    // trocar de semana enquanto o card carrega: a resposta da semana antiga não pode sobrescrever a nova
+    await p.evaluate(() => { const s = document.querySelector('select[aria-label="Semana"]'); s.value = s.options[1].value; s.dispatchEvent(new Event('change')); });
+    await p.waitForFunction(() => document.querySelector('select[aria-label="Semana"]').selectedIndex === 1);
+    await p.waitForFunction(() => document.querySelector('.card--na tbody tr') && !document.querySelector('.card--na[aria-busy]'));
+    const semanaOutra = dadosDemo.semanal.DIRETORIA[await p.evaluate(() => { const s = document.querySelector('select[aria-label="Semana"]'); return s.value; })];
+    assert.ok(semanaOutra, 'semana do seletor existe na demo');
+    assert.deepEqual(await linhasNa(), semanaOutra.naoAutorizadas.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'cada semana mostra a sua lista');
 
     // 3) Longo prazo LIGADO: Diretoria vê 2 abas, matriz e gaveta
     await entrar(p, urlLongo, 'diretoria@demo.exemplo', '12345678');
@@ -181,8 +247,12 @@ async function entrar(p, url, email, codigo) {
     const so = await p.evaluate(() => [...document.querySelectorAll('.aba')].map((a) => a.textContent));
     assert.ok(!so.some((t) => t.includes('Diretoria')), 'gestor não deve ver a aba da Diretoria');
     assert.match(await p.$eval('.cabeca p', (e) => e.textContent), /Sua equipe: Helena Prado/);
-    const gestoresNaTabela = await p.evaluate(() => [...document.querySelectorAll('table.dados tbody tr')].length);
+    const gestoresNaTabela = await p.evaluate(() => [...document.querySelectorAll('table.dados:not(.dados--na) tbody tr')].length);
     assert.ok(gestoresNaTabela > 0);
+    const naGestor = dadosDemo.semanal.GESTOR['2112-2712'].naoAutorizadas;
+    assert.ok(naGestor.pessoas.length > 0 && naGestor.pessoas.length < naDiretoria.pessoas.length, 'gestor tem só uma parte');
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent))),
+      naGestor.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'gestor vê só as horas não autorizadas da própria equipe');
 
     // 4) Sair volta ao login e limpa a sessão
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Sair')).click());
@@ -195,4 +265,4 @@ async function entrar(p, url, email, codigo) {
   } finally {
     await b.close(); if (!externa) servidor.close(); fs.rmSync(tmp, { recursive: true, force: true });
   }
-})().catch((e) => { console.error('✖ e2e falhou:', e.message); process.exit(1); });
+})().catch((e) => { console.error('✖ e2e falhou:', process.env.E2E_DEBUG ? e.stack : e.message); process.exit(1); });

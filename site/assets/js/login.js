@@ -5,6 +5,10 @@ import { marcaLogin } from './marca.js';
 
 const DIGITOS = 8;
 const REENVIO_S = 60;
+// Enquanto a pessoa está na tela de login, o site pede ao servidor para deixar os dados do painel prontos
+// (cache). Nenhum dado vem de volta antes do login. Repete a cada ~100 s (o cache dura 2 min) por até 10 min.
+const REAQUECER_MS = 100000;
+const REAQUECER_MAX = 6;
 
 const mascarar = (email) => {
   const [u, d] = email.split('@');
@@ -23,7 +27,18 @@ export function telaLogin({ aoEntrar, aviso }) {
   };
 
   function parar() { if (timer) { clearInterval(timer); timer = null; } }
-  function pararAoSair() { parar(); }
+
+  let timerAquecer = null, aquecidas = 0;
+  const aquecer = () => { API.aquecer(); };
+  function iniciarAquecimento() {
+    aquecer();
+    timerAquecer = setInterval(() => {
+      if (++aquecidas >= REAQUECER_MAX) { clearInterval(timerAquecer); timerAquecer = null; }
+      aquecer();
+    }, REAQUECER_MS);
+  }
+  function pararAquecimento() { if (timerAquecer) { clearInterval(timerAquecer); timerAquecer = null; } }
+  function pararAoSair() { parar(); pararAquecimento(); }
 
   function desenhar() {
     limpar(cartao);
@@ -53,7 +68,7 @@ export function telaLogin({ aoEntrar, aviso }) {
       const r = await API.pedirCodigo(valor);
       botao.disabled = false; botao.textContent = 'Enviar código';
       if (!r.ok) { mostrarMsg(r.mensagem || 'Não foi possível enviar o código.'); return; }
-      email = valor; etapa = 'codigo'; iniciarContagem(); desenhar();
+      email = valor; etapa = 'codigo'; iniciarContagem(); desenhar(); aquecer();
       mostrarMsg(r.mensagem, 'info');
     });
     return form;
@@ -76,10 +91,11 @@ export function telaLogin({ aoEntrar, aviso }) {
       const dig = entrada.value.replace(/\D/g, '');
       if (dig.length !== DIGITOS) { mostrarMsg('Digite os ' + DIGITOS + ' dígitos do código.'); return; }
       botao.disabled = true; botao.textContent = 'Verificando…'; mostrarMsg('');
+      aquecer();   // garante o cache pronto enquanto o servidor confere o código
       const r = await API.entrar(email, dig);
       if (r.ok) {
         salvarSessao({ token: r.token, expiraEm: r.expiraEm, usuario: r.usuario }, manter.checked);
-        parar(); aoEntrar(r.usuario); return;
+        pararAoSair(); aoEntrar(r.usuario, r.semanal); return;   // r.semanal: painel já pronto (não é guardado no navegador)
       }
       botao.disabled = false; botao.textContent = 'Entrar';
       mostrarMsg(r.mensagem || 'Código inválido ou expirado.');
@@ -94,7 +110,7 @@ export function telaLogin({ aoEntrar, aviso }) {
     reenviar.addEventListener('click', async () => {
       reenviar.disabled = true; mostrarMsg('');
       const r = await API.pedirCodigo(email);
-      if (r.ok) { iniciarContagem(); mostrarMsg('Se este e-mail estiver autorizado, enviamos um novo código. Confira também o spam.', 'info'); }
+      if (r.ok) { iniciarContagem(); aquecer(); mostrarMsg('Se este e-mail estiver autorizado, enviamos um novo código. Confira também o spam.', 'info'); }
       else mostrarMsg(r.mensagem || 'Não foi possível reenviar.');
       atualizarReenvio();
     });
@@ -122,6 +138,7 @@ export function telaLogin({ aoEntrar, aviso }) {
   }
 
   desenhar();
+  iniciarAquecimento();
   tela.addEventListener('painel:descartar', pararAoSair);
   tela.parar = pararAoSair;
   return tela;

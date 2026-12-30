@@ -1,7 +1,7 @@
 /* Painel semanal: KPIs, gráficos e tabelas (Frequência 5/7, Gestor 5+, Consolidado). */
 import { h, icone, limpar, preencher, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
 import { graficoFaixas, graficoPorData, rankingEquipes, anel } from './charts.js';
-import { resumir, filtrarPorGestor, listarGestores, datasDaSemana, faixasDeHoras, aplicarDias } from './calculos.js';
+import { resumir, filtrarPorGestor, listarGestores, datasDaSemana, faixasDeHoras, aplicarDias, resumirNaoAutorizadas } from './calculos.js';
 import { logoCheia } from './marca.js';
 
 const POR_PAGINA = 50;
@@ -16,7 +16,8 @@ function classeCalor(seg) {
   return 'h4';
 }
 
-export function painelSemanal({ buscar, usuario }) {
+/* inicial: painel da semana padrão que a API já entregou junto com o login (evita uma chamada; usado só na 1ª carga). */
+export function painelSemanal({ buscar, buscarNa, usuario, inicial }) {
   const raiz = h('div', { class: 'painel-semanal' });
   const est = {
     dados: null, aba: 'frequencia', filtro: 'todos', busca: '', ordem: { col: 'nd', dir: -1 }, pagina: 1, imprimindo: false,
@@ -29,6 +30,7 @@ export function painelSemanal({ buscar, usuario }) {
     dias: new Set()           // dias marcados no gráfico de faixas de horas (índices das datas; vazio = semana inteira)
   };
   let semanaAtual = null;
+  let pronto = inicial && inicial.ok && inicial.semana ? inicial : null;
 
   const topo = h('div'), corpo = h('div');
   const impressao = h('div', { class: 'cabeca-impressao' });   // cabeçalho que só aparece ao imprimir / salvar em PDF
@@ -60,8 +62,9 @@ export function painelSemanal({ buscar, usuario }) {
 
   /* ---------- carga ---------- */
   async function carregar(forcar) {
-    desenharCarregando();
-    const r = await buscar(semanaAtual, forcar);
+    let r;
+    if (pronto && !forcar && !semanaAtual) { r = pronto; pronto = null; }   // já veio com o login: sem espera nem esqueleto de carregamento
+    else { pronto = null; desenharCarregando(); r = await buscar(semanaAtual, forcar); }
     if (!r.ok) { if (r.erro !== 'sessao_invalida') desenharErro(r.mensagem); return; }
     if (est.dados && est.dados.semana.id !== r.semana.id) est.dias = new Set();   // as datas mudam de uma semana para outra
     est.dados = r; semanaAtual = r.semana.id; est.pagina = 1;
@@ -70,6 +73,25 @@ export function painelSemanal({ buscar, usuario }) {
     if (filtrado() && !est.listaGestores.some((g) => g.chave === est.gestor)) est.gestor = 'todos';
     recalcular();
     desenharTudo();
+    completarNaoAutorizadas(!!forcar);
+  }
+
+  /* As horas não autorizadas vêm da aba TOTAL HE (lenta). Se a API ainda não as tinha prontas ({ pendente: true }),
+   * o painel já aparece e o card é preenchido assim que a 2ª chamada responde. Se a pessoa trocar de semana ou
+   * atualizar enquanto isso, a resposta velha é descartada. */
+  let vezNa = 0;
+  function completarNaoAutorizadas(forcar) {
+    const dados = est.dados, na = dados && dados.naoAutorizadas;
+    if (!na || !na.pendente || !buscarNa) return;
+    const minhaVez = ++vezNa;
+    buscarNa(dados.semana.id, forcar).then((res) => {
+      if (minhaVez !== vezNa || est.dados !== dados) return;
+      if (res && res.erro === 'sessao_invalida') return;   // o app já volta para o login
+      dados.naoAutorizadas = res && res.ok && res.naoAutorizadas && !res.naoAutorizadas.pendente
+        ? res.naoAutorizadas
+        : { disponivel: false, mensagem: (res && res.mensagem) || 'Não foi possível carregar as horas não autorizadas agora. Tente atualizar em instantes.' };
+      atualizarResumo();
+    });
   }
 
   function desenharCarregando() {
@@ -149,6 +171,8 @@ export function painelSemanal({ buscar, usuario }) {
             h('div', { class: 'card__sub' }, 'Cada barra é uma data do período ' + d.semana.rotulo))),
           h('div', { class: 'card__corpo' }, graficoPorData(est.datas, est.resumo.porDia))),
         cardFaixas()));
+    const na = cardNaoAutorizadas();
+    if (na) nodes.push(na);
     if (!filtrado() && est.geral.gestores.length > 1) {
       nodes.push(h('section', { class: 'bloco' }, h('div', { class: 'card' },
         h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Equipes: % com ' + d.limite + '+ dias'),
@@ -180,6 +204,42 @@ export function painelSemanal({ buscar, usuario }) {
     return h('div', { class: 'card' },
       h('div', { class: 'card__topo' }, h('div', {}, titulo, sub), seletor),
       corpoCard);
+  }
+
+  /* Horas extras NÃO AUTORIZADAS da semana (lançamentos com esse motivo na aba bruta; não entram nos totais do painel).
+   * Só mostra matrícula, nome e horas. Segue o filtro de gestor da tela; o gestor logado já recebe só a própria equipe. */
+  function cardNaoAutorizadas() {
+    const na = est.dados.naoAutorizadas;
+    if (!na) return null;   // resposta de uma API antiga, sem este campo
+    if (na.pendente) {
+      return h('section', { class: 'bloco', 'aria-label': 'Horas extras não autorizadas' }, h('div', { class: 'card card--na', 'aria-busy': 'true' },
+        h('div', { class: 'card__topo' }, h('div', {}, h('div', { class: 'card__titulo' }, 'Horas extras não autorizadas'),
+          h('div', { class: 'card__sub' }, 'Carregando os lançamentos da semana ' + est.dados.semana.rotulo + '…'))),
+        h('div', { class: 'card__corpo' }, h('div', { class: 'esqueleto esq-na' }))));
+    }
+    const titulo = h('div', { class: 'card__titulo' }, 'Horas extras não autorizadas');
+    const sub = h('div', { class: 'card__sub' }, 'Semana ' + est.dados.semana.rotulo + ' · lançamentos sem autorização, que não entram nos totais deste painel');
+    if (na.disponivel === false) {
+      return h('section', { class: 'bloco', 'aria-label': 'Horas extras não autorizadas' }, h('div', { class: 'card card--na' },
+        h('div', { class: 'card__topo' }, h('div', {}, titulo, sub)),
+        h('div', { class: 'card__corpo' }, h('div', { class: 'faixa faixa--aviso', role: 'status' }, icone('alerta'),
+          h('span', {}, na.mensagem || 'Não foi possível carregar as horas não autorizadas agora.')))));
+    }
+    const r = resumirNaoAutorizadas(na, est.gestor);
+    const n = r.pessoas.length;
+    const selo = n
+      ? h('span', { class: 'badge badge--warn num' }, fmtInt(n) + (n === 1 ? ' colaborador' : ' colaboradores') + ' · ' + fmtHM(r.horas) + 'h')
+      : h('span', { class: 'badge badge--ok' }, 'Nenhuma na semana');
+    const corpoNa = n
+      ? h('div', { class: 'tabela-cx tabela-cx--rolagem' }, h('table', { class: 'dados dados--na' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Matrícula'), h('th', {}, 'Nome'), h('th', { class: 'dir' }, 'Horas não autorizadas'))),
+        h('tbody', {}, ...r.pessoas.map((p) => h('tr', {},
+          h('td', { class: 'num' }, p.m || '–'), h('td', { class: 'nome', title: p.n }, p.n), h('td', { class: 'dir num' }, h('b', {}, fmtHM(p.t)))))),
+        n > 1 ? h('tfoot', {}, h('tr', {}, h('td', {}, ''), h('td', {}, 'Total'), h('td', { class: 'dir num' }, fmtHM(r.horas)))) : null))
+      : h('div', { class: 'vazio vazio--ok' }, icone('check', 'ico--lg'), h('b', {}, 'Nenhuma hora extra não autorizada'),
+        filtrado() ? 'Na equipe de ' + nomeGestor() + ' não há lançamentos sem autorização nesta semana.' : 'Não há lançamentos sem autorização nesta semana.');
+    return h('section', { class: 'bloco', 'aria-label': 'Horas extras não autorizadas' }, h('div', { class: 'card card--na' },
+      h('div', { class: 'card__topo' }, h('div', {}, titulo, sub), selo), corpoNa));
   }
 
   /* Lista suspensa com caixas de seleção: marque um ou mais dias; sem nenhum marcado, vale a semana inteira.

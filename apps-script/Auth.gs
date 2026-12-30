@@ -347,12 +347,22 @@ function validarCodigo_(emailBruto, codigoBruto) {
   if (!acesso) { registrarLog_(email, 'ENTRAR', 'NAO_AUTORIZADO'); return ERRO; }
   var sessao = emitirToken_(email);
   registrarLog_(email, 'ENTRAR', 'OK');
-  return {
+  var resposta = {
     ok: true,
     token: sessao.token,
     expiraEm: sessao.expiraEm,
     usuario: resumoUsuario_(acesso)
   };
+  // Já leva o painel da semana padrão (com o cache aquecido na tela de login, sai quase na hora) para o site
+  // não precisar de uma segunda chamada. Mesmo recorte por perfil de qualquer pedido de dados. Se falhar,
+  // o site busca sozinho logo em seguida.
+  try {
+    var painel = obterSemanal_(null, false, acesso);
+    if (painel && painel.ok) { resposta.semanal = painel; registrarVisita_(acesso, 'semanal'); }
+  } catch (e) {
+    console.error('Painel junto do login indisponível: ' + (e && e.message ? e.message : e));
+  }
+  return resposta;
 }
 
 /** Painéis que este usuário pode abrir. O servidor confere de novo a cada pedido de dados. */

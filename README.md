@@ -25,6 +25,16 @@ acesso individual por e-mail e cada gestor vendo só a própria equipe.
 valor na próxima abertura (ou ao clicar em *Atualizar*; a leitura fica em cache por até 2 minutos).
 Não há token do GitHub no Colab nem credencial extra: a API lê a planilha com a conta de quem a publicou.
 
+**Carregamento mais rápido:** enquanto a pessoa está na tela de login, o site pede à API para deixar os dados já em
+cache (`aquecer`, que **não devolve dado nenhum**), e o próprio login já traz o painel da semana. Quando existe alguém na
+tela de login, ao entrar tudo aparece de uma vez; se ninguém abriu o site nos últimos minutos, a primeira carga ainda lê a planilha.
+
+**Horas extras não autorizadas:** a leitura da aba `TOTAL HE` (~47 mil linhas) é a parte mais lenta (~7 s com o cache frio), por isso o painel
+nunca espera por ela: se já está em cache vai junto; se não, o painel abre e o card é preenchido logo depois (ação `naoAutorizadas`).
+O painel semanal tem um card (matrícula, nome e horas) com os lançamentos da aba
+`TOTAL HE` cujo motivo é *HORA EXTRA NÃO AUTORIZADA*, na semana escolhida. Essas horas **não entram** nos totais do painel
+(a planilha semanal já as exclui). O gestor vê só a própria equipe; a Diretoria vê tudo.
+
 - O **site** (`site/`) é estático e **não guarda nenhum dado**. Tudo que aparece vem da API depois do login.
 - A **API** (`apps-script/`) roda no Google, só **lê** a planilha e nunca grava nela.
   Grava apenas um registro de acessos (quem entrou e quando) na planilha de acessos.
@@ -46,7 +56,7 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ```
 site/          Site estático (publicado no GitHub Pages e, opcionalmente, no Cloudflare Workers)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (64), gerador de dados de demonstração e trava de publicação
+tests/         Testes automatizados (82), gerador de dados de demonstração e trava de publicação
 docs/          Guia de configuração, guia do Cloudflare, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
 wrangler.jsonc Configuração do Cloudflare Workers (só arquivos estáticos da pasta site/)
@@ -72,7 +82,7 @@ Siga o [`docs/GUIA-CONFIGURACAO.md`](docs/GUIA-CONFIGURACAO.md) (cerca de 20 min
 ## Desenvolvimento
 
 ```bash
-npm test            # 32 testes do back-end (login, bloqueios, filtro por equipe, cálculos)
+npm test            # 82 testes (login, bloqueios, filtro por equipe, cálculos, horas não autorizadas, pré-carga)
 npm run demo        # regenera site/demo/dados.json com dados FICTÍCIOS
 npm run verificar   # trava de publicação (a mesma do GitHub Actions)
 ```

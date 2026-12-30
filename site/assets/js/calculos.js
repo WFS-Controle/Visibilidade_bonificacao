@@ -51,6 +51,20 @@ export function filtrarPorGestor(pessoas, chave) {
   return pessoas.filter((p) => chaveGestor(p.g) === chave);
 }
 
+/**
+ * Horas extras não autorizadas da semana, recortadas pelo gestor escolhido ('todos' = sem filtro), com os totais
+ * recalculados. Devolve null se o campo não veio ou está indisponível (a API avisa com disponivel:false).
+ */
+export function resumirNaoAutorizadas(na, chave) {
+  if (!na || na.disponivel === false || !Array.isArray(na.pessoas)) return null;
+  const pessoas = !chave || chave === 'todos' ? na.pessoas : na.pessoas.filter((p) => chaveGestor(p.g) === chave);
+  return {
+    pessoas,
+    horas: pessoas.reduce((s, p) => s + p.t, 0),
+    lancamentos: pessoas.reduce((s, p) => s + (p.l || 0), 0)
+  };
+}
+
 /** Lista de gestores presentes (para o seletor), com a contagem de pessoas. */
 export function listarGestores(pessoas) {
   const m = new Map();

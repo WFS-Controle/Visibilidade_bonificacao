@@ -58,4 +58,42 @@ function abaLongoPrazo() {
   return linhas;
 }
 
-module.exports = { GESTORES, abaSemanal, abaLongoPrazo, DIAS, hms };
+const CAB_TOTAL_HE = ['ID', 'Matrícula', 'Colaborador', 'Cargo', 'Posto', 'Data de referência', 'Total', 'Data e hora de justificativa',
+  'Responsável pelo justificativa', 'Motivo', 'Observação', 'Justificativa', 'Detalhamento', 'Voo', 'Status do Ajuste', 'Motivo do Ajuste',
+  'Gestor', 'Setor', 'Período', 'Status do Prazo', 'Modo de Pagamento', 'Base'];
+
+/**
+ * Aba bruta TOTAL HE (uma linha por lançamento), com 22 colunas como a real. Lançamentos comuns de ruído e
+ * lançamentos "HORA EXTRA NÃO AUTORIZADA" com resultado conhecido (ver testes):
+ *   semana 14/12-20/12 : 90001 (ANA) 0:10 em 14/12
+ *   semana 21/12-27/12 : 90001 (ANA) 1:30 + 0:45 ; 90002 (BRUNO) 3:00 ; 90003 (sem gestor) 0:30 ; 90004 (ANA) 0:20
+ *   semana 28/12-03/01 : 90005 (ANA) 1:00 em 29/12/2026 + 2:00 em 02/01/2027 + 0:15 em "1/1/2027" ; 01/01/2026 NÃO vale
+ */
+function abaTotalHE() {
+  const linhas = [CAB_TOTAL_HE.slice()];
+  let id = 1;
+  const add = (mat, nome, data, total, motivo, gestor) => {
+    const l = new Array(CAB_TOTAL_HE.length).fill('');
+    l[0] = String(id++); l[1] = mat; l[2] = nome; l[5] = data; l[6] = total; l[9] = motivo; l[16] = gestor; l[18] = '11/12/2026 à 10/01/2027'; l[21] = 'GRU';
+    linhas.push(l);
+  };
+  const NA = 'HORA EXTRA NÃO AUTORIZADA';
+  // ruído: lançamentos autorizados (não podem aparecer)
+  for (let i = 0; i < 60; i++) add(String(50000 + (i % 30)), `COLABORADOR TESTE ${i % 30}`, `${String(14 + (i % 14)).padStart(2, '0')}/12/2026`, '2:00:00', 'HORA EXTRA', 'ANA GESTORA');
+  add('90001', 'FULANO NA UM', '14/12/2026', '0:10:00', NA, 'ANA GESTORA');
+  add('90001', 'FULANO NA UM', '21/12/2026', '1:30:00', NA, 'ANA GESTORA');
+  add('90001', 'FULANO NA UM', '23/12/2026', '0:45:00', 'Hora Extra Não Autorizada', 'ANA GESTORA');   // caixa diferente também vale
+  add('90002', 'BELTRANO NA DOIS', '22/12/2026', '3:00:00', NA, 'BRUNO GESTOR');
+  add('90003', 'CICLANO NA TRES', '27/12/2026', '0:30:00', NA, 'Gestor NãO Localizado');
+  add('90004', 'DEUTRANO NA QUATRO', '27/12/2026', '0:20:00', NA, 'ANA GESTORA');
+  add('90004', 'DEUTRANO NA QUATRO', '28/12/2026', '0:00:00', NA, 'ANA GESTORA');                    // zero hora: não aparece
+  add('90005', 'FULANA NA CINCO', '29/12/2026', '1:00:00', NA, 'ANA GESTORA');
+  add('90005', 'FULANA NA CINCO', '02/01/2027', '2:00:00', NA, 'ANA GESTORA');
+  add('90005', 'FULANA NA CINCO', '1/1/2027', '0:15:00', NA, 'ANA GESTORA');                          // sem zero à esquerda
+  add('90005', 'FULANA NA CINCO', '01/01/2026', '9:00:00', NA, 'ANA GESTORA');                       // mesmo dia/mês, ANO ANTERIOR: não vale
+  add('90006', 'LANCAMENTO SEM DATA', '', '5:00:00', NA, 'ANA GESTORA');                              // sem data: ignorado
+  for (let i = 0; i < 5; i++) linhas.push(new Array(CAB_TOTAL_HE.length).fill(''));
+  return linhas;
+}
+
+module.exports = { GESTORES, abaSemanal, abaLongoPrazo, abaTotalHE, DIAS, hms };

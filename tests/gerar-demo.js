@@ -47,13 +47,33 @@ function longoPrazo(qtd) {
   return linhas;
 }
 
+/** Aba bruta TOTAL HE (dados fictícios): só lançamentos "HORA EXTRA NÃO AUTORIZADA", como o que o painel lê. */
+function totalHE() {
+  const cab = ['ID', 'Matrícula', 'Colaborador', 'Cargo', 'Posto', 'Data de referência', 'Total', 'Data e hora de justificativa', 'Responsável pelo justificativa',
+    'Motivo', 'Observação', 'Justificativa', 'Detalhamento', 'Voo', 'Status do Ajuste', 'Motivo do Ajuste', 'Gestor', 'Setor', 'Período', 'Status do Prazo', 'Modo de Pagamento', 'Base'];
+  const linhas = [cab];
+  for (let i = 0; i < 14; i++) {
+    const mat = String(95000 + i * 11), quem = nome(), g = gestorSorteado();
+    const qtd = 1 + Math.floor(rnd() * 3), sem = i % 3 === 0 ? 14 : 21;
+    for (let k = 0; k < qtd; k++) {
+      const l = new Array(cab.length).fill('');
+      l[0] = String(linhas.length); l[1] = mat; l[2] = quem; l[5] = `${String(sem + Math.floor(rnd() * 7)).padStart(2, '0')}/12/2026`;
+      l[6] = hms(900 * (1 + Math.floor(rnd() * 12))); l[9] = 'HORA EXTRA NÃO AUTORIZADA'; l[16] = g; l[21] = 'GRU';
+      linhas.push(l);
+    }
+  }
+  return linhas;
+}
+
 const amb = criarAmbiente();
 amb.ctx.CONFIG.LONGO_PRAZO_ATIVO = true; // só para GERAR os dados do painel de longo prazo; o site os serve apenas com ?demo&longo
 const aba = amb.criarAba.bind(amb);
+const abaLongo = longoPrazo(180), aba1412 = semana(14, 12, 520, 0.42), aba2112 = semana(21, 12, 560, 0.40);   // ordem fixa: o sorteio é sequencial
 amb.criarPlanilha('B', 'DEMO', [
-  aba('NOVA BONIFICAÇÃO 04/12 - 31/01', longoPrazo(180)),
-  aba('BONIFICAÇÃO SEMANAL 14/12 A 20/12', semana(14, 12, 520, 0.42)),
-  aba('BONIFICAÇÃO SEMANAL 21/12 A 27/12', semana(21, 12, 560, 0.40))
+  aba('NOVA BONIFICAÇÃO 04/12 - 31/01', abaLongo),
+  aba('BONIFICAÇÃO SEMANAL 14/12 A 20/12', aba1412),
+  aba('BONIFICAÇÃO SEMANAL 21/12 A 27/12', aba2112),
+  aba('TOTAL HE', totalHE())
 ]);
 amb.criarPlanilha('A', 'ACESSOS', [aba('ACESSOS', [
   ['Nome', 'E-mail', 'Perfil', 'Gestor', 'Ativo'],
@@ -69,9 +89,16 @@ function entrar(email) {
 }
 const dir = entrar('diretoria@demo.exemplo'), ges = entrar('gestor@demo.exemplo');
 const saida = { usuarios: { DIRETORIA: dir.usuario, GESTOR: ges.usuario }, semanal: { DIRETORIA: {}, GESTOR: {} }, diretoria: null };
+// Com o cache frio a API manda o card das horas não autorizadas à parte ({ pendente: true } + ação "naoAutorizadas");
+// a demonstração guarda o card já pronto dentro de cada semana (o modo demo simula a chamada à parte, ver ?na=tarde).
+const semanaCompleta = (token, id) => {
+  const s = amb.post({ acao: 'semanal', token, semana: id });
+  s.naoAutorizadas = amb.post({ acao: 'naoAutorizadas', token, semana: id }).naoAutorizadas;
+  return s;
+};
 for (const id of ['1412-2012', '2112-2712']) {
-  saida.semanal.DIRETORIA[id] = amb.post({ acao: 'semanal', token: dir.token, semana: id });
-  saida.semanal.GESTOR[id] = amb.post({ acao: 'semanal', token: ges.token, semana: id });
+  saida.semanal.DIRETORIA[id] = semanaCompleta(dir.token, id);
+  saida.semanal.GESTOR[id] = semanaCompleta(ges.token, id);
 }
 saida.diretoria = amb.post({ acao: 'diretoria', token: dir.token });
 const destino = path.join(__dirname, '..', 'site', 'demo', 'dados.json');

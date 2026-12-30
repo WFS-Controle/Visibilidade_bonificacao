@@ -9,8 +9,8 @@ const path = require('path');
 
 // O arquivo é um módulo ES do navegador; aqui ele é carregado sem depender da versão do Node.
 const fonte = fs.readFileSync(path.join(__dirname, '..', 'site', 'assets', 'js', 'calculos.js'), 'utf8').replace(/^export /gm, '');
-const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias } =
-  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias };')();
+const { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias, resumirNaoAutorizadas } =
+  new Function(fonte + '\nreturn { resumir, filtrarPorGestor, listarGestores, datasDaSemana, chaveGestor, faixasDeHoras, CORTES_FAIXAS, aplicarDias, resumirNaoAutorizadas };')();
 
 const demo = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'site', 'demo', 'dados.json'), 'utf8'));
 
@@ -191,4 +191,41 @@ test('filtro por dias com a demonstração: horas e pessoas batem com as somas p
     // quem fica mantém o status da semana
     assert.ok(vis.every((p) => p.ok === api.pessoas.find((q) => q.m === p.m).ok));
   }
+});
+
+test('resumirNaoAutorizadas(): sem filtro devolve tudo; com gestor recorta e recalcula os totais; indisponível ou ausente = null', () => {
+  const na = { disponivel: true, horas: 7200 + 1800 + 600, lancamentos: 5, pessoas: [
+    { m: '1', n: 'ANA', g: 'Josy Mendes', t: 7200, l: 2 },
+    { m: '2', n: 'BRUNO', g: 'JOSY  MENDES', t: 1800, l: 2 },
+    { m: '3', n: 'CARLA', g: 'Roberta Nadaí', t: 600, l: 1 }
+  ] };
+  const tudo = resumirNaoAutorizadas(na, 'todos');
+  assert.equal(tudo.pessoas.length, 3);
+  assert.equal(tudo.horas, 9600);
+  assert.equal(tudo.lancamentos, 5);
+  assert.equal(resumirNaoAutorizadas(na).pessoas.length, 3, 'sem chave = sem filtro');
+  const josy = resumirNaoAutorizadas(na, chaveGestor('Josy Mendes'));
+  assert.deepEqual(josy.pessoas.map((x) => x.n), ['ANA', 'BRUNO'], 'acento, caixa e espaços duplos não separam o mesmo gestor');
+  assert.equal(josy.horas, 9000);
+  assert.equal(josy.lancamentos, 4);
+  assert.deepEqual(resumirNaoAutorizadas(na, chaveGestor('Outro Gestor')), { pessoas: [], horas: 0, lancamentos: 0 });
+  assert.equal(resumirNaoAutorizadas({ disponivel: false, mensagem: 'x' }, 'todos'), null);
+  assert.equal(resumirNaoAutorizadas(undefined, 'todos'), null, 'API antiga, sem o campo');
+  assert.equal(resumirNaoAutorizadas({ disponivel: true }, 'todos'), null);
+});
+
+test('demonstração: a lista de horas não autorizadas de cada perfil é coerente (ordem, soma, gestor só vê a própria equipe)', () => {
+  for (const [perfil, semanas] of Object.entries(demo.semanal)) {
+    for (const [id, api] of Object.entries(semanas)) {
+      const na = api.naoAutorizadas;
+      assert.equal(na.disponivel, true, `${perfil} ${id}`);
+      assert.equal(na.horas, na.pessoas.reduce((s, x) => s + x.t, 0), `soma ${perfil} ${id}`);
+      const ts = na.pessoas.map((x) => x.t);
+      assert.deepEqual(ts, ts.slice().sort((a, b) => b - a), `ordem ${perfil} ${id}`);
+      assert.deepEqual(resumirNaoAutorizadas(na, 'todos').horas, na.horas);
+    }
+  }
+  const dir = demo.semanal.DIRETORIA['2112-2712'].naoAutorizadas, ges = demo.semanal.GESTOR['2112-2712'].naoAutorizadas;
+  const chaveDoGestor = chaveGestor(demo.usuarios.GESTOR.gestor || demo.usuarios.GESTOR.nome);
+  assert.deepEqual(ges.pessoas, resumirNaoAutorizadas(dir, chaveDoGestor).pessoas.map((x) => x), 'o gestor recebe exatamente o recorte dele');
 });

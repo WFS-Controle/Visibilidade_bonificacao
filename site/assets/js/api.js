@@ -83,7 +83,11 @@ function comToken(acao, extra) {
 export const API = {
   pedirCodigo: (email) => chamar({ acao: 'pedirCodigo', email }),
   entrar: (email, codigo) => chamar({ acao: 'entrar', email, codigo }),
+  /* Pré-carga na tela de login: só esquenta o servidor; a resposta (sem dados) é ignorada de propósito. */
+  aquecer: () => chamar({ acao: 'aquecer' }),
   perfil: () => comToken('perfil'),
   semanal: (semana, forcar) => comToken('semanal', { semana: semana || undefined, forcar: !!forcar }),
+  /* Card de horas extras não autorizadas (lê a aba TOTAL HE, mais lenta): buscado à parte para o painel não esperar. */
+  naoAutorizadas: (semana, forcar) => comToken('naoAutorizadas', { semana: semana || undefined, forcar: !!forcar }),
   diretoria: (forcar) => comToken('diretoria', { forcar: !!forcar })
 };

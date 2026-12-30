@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { criarAmbiente } = require('./harness');
-const { abaSemanal, abaLongoPrazo, DIAS } = require('./fixtures');
+const { abaSemanal, abaLongoPrazo, abaTotalHE, DIAS } = require('./fixtures');
 
 const ID_BONIF = 'ID_BONIFICACAO_TESTE';
 const ID_ACESSOS = 'ID_ACESSOS_TESTE';
@@ -29,7 +29,7 @@ function novo(opcoes) {
     amb.criarAba('BONIFICAÇÃO SEMANAL 14/12 A 20/12', abaSemanal(DIAS(14), 1, 120)),
     amb.criarAba('BONIFICAÇÃO SEMANAL 21/12 A 27/12', abaSemanal(DIAS(21), 2, 200)),
     amb.criarAba('BONIFICAÇÃO SEMANAL 28/12 A 03/01', abaSemanal(DIAS(28), 3, 50)),
-    amb.criarAba('TOTAL HE', [['a']]),
+    amb.criarAba('TOTAL HE', abaTotalHE()),
     amb.criarAba('ATIVOS', [])
   ];
   amb.criarPlanilha(ID_BONIF, 'BONIFICAÇÃO TESTE', abasB);
@@ -649,4 +649,241 @@ test('o log grava data/hora com fuso válido (sem fuso o Apps Script real falha 
   a.ctx.CONFIG.FUSO = undefined; // simula o defeito: o mock lança erro como o Google
   a.post({ acao: 'pedirCodigo', email: 'outro@exemplo.com' });
   assert.equal(log._valores.length, 2, 'sem fuso a gravação falha, e o teste acima é o que protege contra isso');
+});
+
+// ---------------------------------------------------------------- horas extras NÃO AUTORIZADAS (aba TOTAL HE)
+const seg = (h, m = 0) => h * 3600 + m * 60;
+const resumoNA = (r) => r.naoAutorizadas.pessoas.map((p) => [p.m, p.t, p.l]);
+
+test('não autorizadas (Diretoria): soma por colaborador na semana, maior primeiro, sem misturar outras semanas', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+  assert.equal(r.ok, true);
+  assert.equal(r.naoAutorizadas.disponivel, true);
+  assert.deepEqual(resumoNA(r), [
+    ['90002', seg(3), 1],          // BELTRANO
+    ['90001', seg(2, 15), 2],      // FULANO: 1:30 + 0:45 (a de 14/12 e a de caixa diferente: só a de caixa diferente vale aqui)
+    ['90003', seg(0, 30), 1],      // sem gestor localizado
+    ['90004', seg(0, 20), 1]       // a de 0:00 em 28/12 não entra
+  ]);
+  assert.equal(r.naoAutorizadas.horas, seg(6, 5));
+  assert.equal(r.naoAutorizadas.lancamentos, 5);
+  const nomes = r.naoAutorizadas.pessoas.map((p) => p.n);
+  assert.deepEqual(nomes, ['BELTRANO NA DOIS', 'FULANO NA UM', 'CICLANO NA TRES', 'DEUTRANO NA QUATRO']);
+  assert.equal(r.naoAutorizadas.pessoas.find((p) => p.m === '90003').g, 'SEM GESTOR LOCALIZADO');
+  // lançamentos autorizados (ruído) nunca entram
+  assert.ok(r.naoAutorizadas.pessoas.every((p) => /^9000/.test(p.m)));
+});
+
+test('não autorizadas: cada semana mostra só os seus lançamentos', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const ant = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '1412-2012' });
+  assert.deepEqual(resumoNA(ant), [['90001', seg(0, 10), 1]]);
+});
+
+test('não autorizadas (gestor): vê só a própria equipe', () => {
+  const a = novo();
+  const s = login(a, 'ana@exemplo.com');
+  const r = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+  assert.deepEqual(resumoNA(r), [['90001', seg(2, 15), 2], ['90004', seg(0, 20), 1]]);
+  assert.ok(r.naoAutorizadas.pessoas.every((p) => p.g === 'ANA GESTORA'));
+  assert.equal(r.naoAutorizadas.horas, seg(2, 35));
+  const texto = JSON.stringify(r);
+  assert.ok(!texto.includes('BELTRANO') && !texto.includes('CICLANO'), 'nada de outras equipes na resposta');
+  const dois = login(a, 'duas@exemplo.com');   // ANA + BRUNO
+  assert.equal(a.post({ acao: 'naoAutorizadas', token: dois.token, semana: '2112-2712' }).naoAutorizadas.pessoas.length, 3);
+});
+
+test('não autorizadas: semana na virada do ano usa o ano certo (e ignora o mesmo dia do ano anterior)', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  const r = a.post({ acao: 'naoAutorizadas', token: s.token });   // semana padrão = 28/12 a 03/01
+  assert.equal(r.semana.id, '2812-0301');
+  // 29/12/2026 (1:00) + 02/01/2027 (2:00) + "1/1/2027" (0:15). O de 01/01/2026 (9:00) fica de fora.
+  assert.deepEqual(resumoNA(r), [['90005', seg(3, 15), 3]]);
+});
+
+test('não autorizadas: semana sem nenhum lançamento volta lista vazia (não é erro)', () => {
+  const a = novo();
+  const s = login(a, 'ana@exemplo.com');
+  const bruno = login(a, 'duas@exemplo.com');
+  const r = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '1412-2012' });
+  assert.equal(r.naoAutorizadas.disponivel, true);
+  // Bruno só tem lançamento na semana 21-27; na de 14-20 a lista dele (ANA+BRUNO) tem só o da ANA
+  assert.deepEqual(resumoNA(a.post({ acao: 'naoAutorizadas', token: bruno.token, semana: '1412-2012' })), [['90001', seg(0, 10), 1]]);
+  const semNada = login(a, 'dira@exemplo.com');
+  a.armazenamentoCache.clear();
+  const planilha = a.fn('abrirBonificacao_');
+  planilha.getSheetByName('TOTAL HE')._valores.splice(1);   // só o cabeçalho
+  const vazio = a.post({ acao: 'naoAutorizadas', token: semNada.token, semana: '2112-2712' });
+  assert.equal(vazio.naoAutorizadas.disponivel, true);
+  assert.deepEqual(vazio.naoAutorizadas.pessoas, []);
+  assert.equal(vazio.naoAutorizadas.horas, 0);
+});
+
+test('não autorizadas: se a aba TOTAL HE falhar, o painel semanal continua e o card avisa', () => {
+  for (const estragar of [
+    (planilha) => planilha.getSheets().splice(planilha.getSheets().findIndex((x) => x.getName() === 'TOTAL HE'), 1),   // aba sumiu
+    (planilha) => { planilha.getSheetByName('TOTAL HE')._valores[0][9] = 'Outra coisa'; }                              // coluna Motivo sumiu
+  ]) {
+    const a = novo();
+    const s = login(a, 'dira@exemplo.com');
+    estragar(a.fn('abrirBonificacao_'));
+    a.armazenamentoCache.clear();
+    const r = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+    assert.equal(r.ok, true, 'o painel semanal não pode cair por causa deste campo');
+    assert.ok(r.kpis.colaboradores > 0);
+    assert.deepEqual(r.naoAutorizadas, { pendente: true });
+    const na = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+    assert.equal(na.ok, true);
+    assert.equal(na.naoAutorizadas.disponivel, false);
+    assert.match(na.naoAutorizadas.mensagem, /horas não autorizadas/);
+    assert.ok(!('pessoas' in na.naoAutorizadas));
+    assert.ok(!/Aba não encontrada|Layout inesperado|TOTAL HE/.test(JSON.stringify(na)), 'sem detalhe técnico na resposta');
+  }
+});
+
+test('não autorizadas: o painel semanal nunca espera pela TOTAL HE; ela é lida em UMA leitura só e fica em cache', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  a.armazenamentoCache.clear();
+  const l0 = a.contadores.leituras;
+  const sem = a.post({ acao: 'semanal', token: s.token, semana: '2112-2712' });
+  const lSemanal = a.contadores.leituras - l0;
+  assert.deepEqual(sem.naoAutorizadas, { pendente: true }, 'cache frio: o painel vai sem esperar');
+  const abaHE = a.fn('abrirBonificacao_').getSheetByName('TOTAL HE');
+  assert.ok(lSemanal <= 3, 'o painel só lê acessos + aba da semana: ' + lSemanal);
+  const l1 = a.contadores.leituras;
+  const na = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+  assert.equal(na.naoAutorizadas.disponivel, true);
+  assert.equal(a.contadores.leituras - l1, 2, 'cabeçalho + 1 leitura em bloco (não 1 por coluna)');
+  // o que foi lido de uma vez é um retângulo contínuo (B..Q), nunca a aba inteira
+  assert.ok(abaHE.getLastColumn() >= 17);
+  const l2 = a.contadores.leituras;
+  a.post({ acao: 'naoAutorizadas', token: s.token, semana: '1412-2012' });   // outra semana: tudo em cache
+  assert.equal(a.contadores.leituras - l2, 0, 'outra semana não lê a TOTAL HE de novo');
+  // agora o painel já leva o card junto, sem ler nada
+  const l3 = a.contadores.leituras;
+  const sem2 = a.post({ acao: 'semanal', token: s.token, semana: '1412-2012' });
+  assert.equal(sem2.naoAutorizadas.disponivel, true);
+  assert.deepEqual(resumoNA(sem2), [['90001', seg(0, 10), 1]]);
+  assert.ok(a.contadores.leituras - l3 <= 1, 'só a aba da semana');
+});
+
+test('não autorizadas: "Atualizar" (forcar) devolve pendente no painel e a ação relê a TOTAL HE', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+  const abaHE = a.fn('abrirBonificacao_').getSheetByName('TOTAL HE');
+  const linha = new Array(22).fill(''); linha[1] = '90099'; linha[2] = 'NOVO NA'; linha[5] = '23/12/2026'; linha[6] = '1:00:00'; linha[9] = 'HORA EXTRA NÃO AUTORIZADA'; linha[16] = 'ANA GESTORA';
+  abaHE._valores.push(linha);
+  assert.equal(a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' }).naoAutorizadas.pessoas.some((p) => p.m === '90099'), false, 'cache vale por 2 min');
+  a.avancar(16000);
+  assert.deepEqual(a.post({ acao: 'semanal', token: s.token, semana: '2112-2712', forcar: true }).naoAutorizadas, { pendente: true });
+  const novo2 = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712', forcar: true });
+  assert.equal(novo2.naoAutorizadas.pessoas.some((p) => p.m === '90099'), true, 'o lançamento novo aparece');
+});
+
+test('naoAutorizadas: exige sessão, recorta por perfil e recusa semana desconhecida', () => {
+  const a = novo();
+  assert.equal(a.post({ acao: 'naoAutorizadas' }).erro, 'sessao_invalida');
+  assert.equal(a.post({ acao: 'naoAutorizadas', token: 'qualquer.coisa' }).erro, 'sessao_invalida');
+  const s = login(a, 'ana@exemplo.com');
+  const r = a.post({ acao: 'naoAutorizadas', token: s.token, semana: '2112-2712' });
+  assert.deepEqual(Object.keys(r).sort(), ['naoAutorizadas', 'ok', 'semana', 'v']);
+  assert.ok(r.naoAutorizadas.pessoas.every((p) => p.g === 'ANA GESTORA'));
+  assert.equal(a.post({ acao: 'naoAutorizadas', token: s.token, semana: '0101-0701' }).erro, 'semana_invalida');
+  assert.equal(a.post({ acao: 'naoAutorizadas', token: s.token, semana: "'; DROP" }).ok, true, 'formato inválido cai na semana padrão');
+});
+
+// ---------------------------------------------------------------- pré-carga (tela de login) e painel junto do login
+test('aquecer: aberto (sem login), não devolve dado nenhum e deixa o cache pronto', () => {
+  const a = novo();
+  const r = a.post({ acao: 'aquecer' });
+  assert.deepEqual(Object.keys(r).sort(), ['ok', 'v']);
+  assert.equal(r.ok, true);
+  assert.ok(!JSON.stringify(r).match(/COLABORADOR|NA UM|GESTOR/), 'nada de dado na resposta');
+  // depois da pré-carga, um pedido de dados não precisa abrir a planilha de bonificação nem reler nada
+  const s = login(a, 'dira@exemplo.com');
+  const aberturasAntes = a.contadores.aberturas[ID_BONIF] || 0, leiturasAntes = a.contadores.leituras;
+  const painel = a.post({ acao: 'semanal', token: s.token });
+  assert.equal(painel.ok, true);
+  assert.equal((a.contadores.aberturas[ID_BONIF] || 0) - aberturasAntes, 0, 'planilha de bonificação nem foi aberta');
+  assert.equal(a.contadores.leituras - leiturasAntes, 0, 'nenhuma leitura de planilha');
+});
+
+test('aquecer: no máximo 1 trabalho a cada 45 s (para todos juntos) e renova o cache velho', () => {
+  const a = novo();
+  a.post({ acao: 'aquecer' });
+  const l1 = a.contadores.leituras;
+  for (let i = 0; i < 20; i++) a.post({ acao: 'aquecer' });
+  assert.equal(a.contadores.leituras, l1, 'chamadas seguidas não leem nada');
+  a.avancar(46000);
+  a.post({ acao: 'aquecer' });
+  assert.equal(a.contadores.leituras, l1, 'com o cache ainda novo (46 s) não relê');
+  a.avancar(46000);   // 92 s: cache (120 s) ainda vale, mas já passou de 60 s => renova antes de vencer
+  a.post({ acao: 'aquecer' });
+  assert.ok(a.contadores.leituras > l1, 'renovou');
+  a.avancar(100000);  // 192 s do primeiro: sem a renovação o cache teria vencido aos 120 s
+  assert.ok(a.fn('cacheGetLargo_', 'sem:2812-0301'), 'continua em cache graças à renovação');
+});
+
+test('aquecer: erro na planilha não vaza e não derruba', () => {
+  const a = novo();
+  a.propriedades.PLANILHA_BONIFICACAO_ID = 'ID_QUE_NAO_EXISTE';
+  const r = a.post({ acao: 'aquecer' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r).sort(), ['ok', 'v']);
+});
+
+test('entrar já devolve o painel da semana padrão, igual ao pedido de dados e com o mesmo recorte', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'ana@exemplo.com' });
+  const e = a.post({ acao: 'entrar', email: 'ana@exemplo.com', codigo: codigoDoUltimoEmail(a) });
+  assert.equal(e.ok, true);
+  assert.equal(e.semanal.ok, true);
+  assert.equal(e.semanal.semana.id, '2812-0301');
+  const depois = a.post({ acao: 'semanal', token: e.token });
+  delete depois.v;   // a versão só vai no nível de cima da resposta
+  assert.deepEqual(e.semanal, depois);
+  assert.ok(e.semanal.pessoas.every((p) => p.g === 'ANA GESTORA'), 'gestor só recebe a própria equipe também no login');
+  assert.ok(!JSON.stringify(e.semanal).includes('BRUNO GESTOR'));
+});
+
+test('entrar depois da pré-carga já leva as horas não autorizadas; com o cache frio leva "pendente" (o site busca à parte)', () => {
+  const quente = novo();
+  quente.post({ acao: 'aquecer' });
+  quente.post({ acao: 'pedirCodigo', email: 'ana@exemplo.com' });
+  const e1 = quente.post({ acao: 'entrar', email: 'ana@exemplo.com', codigo: codigoDoUltimoEmail(quente) });
+  assert.equal(e1.semanal.naoAutorizadas.disponivel, true);
+  assert.ok(e1.semanal.naoAutorizadas.pessoas.every((p) => p.g === 'ANA GESTORA'), 'mesmo recorte do gestor');
+  const frio = novo();
+  frio.post({ acao: 'pedirCodigo', email: 'ana@exemplo.com' });
+  const e2 = frio.post({ acao: 'entrar', email: 'ana@exemplo.com', codigo: codigoDoUltimoEmail(frio) });
+  assert.deepEqual(e2.semanal.naoAutorizadas, { pendente: true });
+  assert.equal(e2.semanal.ok, true);
+});
+
+test('entrar: se o painel não puder ser montado, o login funciona do mesmo jeito (o site busca depois)', () => {
+  const a = novo();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  a.propriedades.PLANILHA_BONIFICACAO_ID = 'ID_QUE_NAO_EXISTE';
+  a.armazenamentoCache.clear();
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const e = a.post({ acao: 'entrar', email: 'dira@exemplo.com', codigo: codigoDoUltimoEmail(a) });
+  assert.equal(e.ok, true);
+  assert.ok(e.token && e.usuario);
+  assert.ok(!('semanal' in e));
+});
+
+test('lista de semanas em cache: aba nova aparece em até 2 min, ou na hora com "Atualizar"', () => {
+  const a = novo();
+  const s = login(a, 'dira@exemplo.com');
+  assert.equal(a.post({ acao: 'semanal', token: s.token }).semanas.length, 3);
+  a.fn('abrirBonificacao_').getSheets().push(a.criarAba('BONIFICAÇÃO SEMANAL 04/01 A 10/01', abaSemanal(DIAS(4), 9, 10)));
+  assert.equal(a.post({ acao: 'semanal', token: s.token }).semanas.length, 3, 'ainda em cache');
+  a.avancar(16000);
+  assert.equal(a.post({ acao: 'semanal', token: s.token, forcar: true }).semanas.length, 4, '"Atualizar" enxerga a aba nova');
 });

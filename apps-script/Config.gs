@@ -28,7 +28,7 @@ var INSTALACAO = {
 };
 
 var CONFIG = {
-  VERSAO: '1.2.1',
+  VERSAO: '1.3.1',
   NOME_SISTEMA: 'Painel de Bonificação',
   FUSO: 'America/Sao_Paulo',
 
@@ -47,6 +47,9 @@ var CONFIG = {
   OCORRENCIA_COLUNA_SETOR: 1,
   // Dias com hora extra na semana para contar como "Sim"
   LIMITE_DIAS_FREQUENCIA: 5,
+  // Aba bruta (uma linha por lançamento) de onde saem as horas extras NÃO AUTORIZADAS (coluna Motivo).
+  // O painel só LÊ esta aba.
+  ABA_TOTAL_HE: 'TOTAL HE',
 
   // ---- Planilha de acessos ----
   ABA_ACESSOS: 'ACESSOS',
@@ -64,6 +67,8 @@ var CONFIG = {
 
   // ---- Cache ----
   CACHE_DADOS_S: 120,              // segundos que uma leitura da planilha é reaproveitada
+  AQUECER_INTERVALO_S: 45,         // pré-carga na tela de login: no máximo 1 a cada 45 s para todo mundo
+  AQUECER_RENOVAR_S: 60,           // a pré-carga relê a planilha se o cache já tem mais que isso
   CACHE_ACESSOS_S: 60              // segundos que a lista de acessos é reaproveitada
 };
 

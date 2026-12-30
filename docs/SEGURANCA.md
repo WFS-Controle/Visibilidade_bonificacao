@@ -14,7 +14,9 @@
 | Gestor abrir o painel da Diretoria | Recusado no servidor (`sem_permissao`) |
 | Qualquer pessoa pedir o painel de longo prazo enquanto está desligado | Recusado no servidor para todos (`painel_indisponivel`); a aba nem é lida |
 | Ler abas arbitrárias da planilha | O site só pede uma "semana" (padrão `dd/mm-dd/mm`); o servidor só lê abas que seguem o padrão de bonificação |
-| Esgotar a cota de e-mails | Limite por e-mail (3/h) e global (60/h) |
+| Esgotar a cota de e-mails | Limite por e-mail (5/h) e global (60/h) |
+| Usar a pré-carga (`aquecer`, aberta antes do login) para ler dados ou sobrecarregar | Não devolve nenhum dado (só `ok`), no máximo uma execução a cada 45 s no servidor e sem efeito sobre a planilha; erros nunca são repassados |
+| Gestor ver horas não autorizadas de outra equipe | O recorte é feito no **servidor**, pelo gestor da própria aba `TOTAL HE`; a lista de outras equipes não chega ao navegador |
 | XSS / injeção no site | Todo texto da planilha entra por `textContent`; CSP sem scripts/estilos inline nem recursos externos; CSV protegido contra injeção de fórmula |
 | Vazar dados no repositório | O repositório não tem dados nem IDs de planilha (ficam nas Propriedades do script); `.gitignore` bloqueia CSV/XLSX; a trava de publicação recusa configuração insegura |
 

@@ -21,7 +21,7 @@ function criarAmbiente(opcoes = {}) {
   const relogio = { agora: opcoes.inicio || Date.UTC(2026, 11, 29, 16, 0, 0) };
   const saidaEmails = [];
   const propriedades = {};
-  const contadores = { sleep: 0, mailsEnviados: 0 };
+  const contadores = { sleep: 0, mailsEnviados: 0, leituras: 0, aberturas: {} };   // leituras = chamadas getDisplayValues; aberturas = openById por id
   const bancos = {}; // id -> planilha
 
   class DataMock extends Date {
@@ -111,12 +111,24 @@ function criarAmbiente(opcoes = {}) {
       setName: (n) => { nomeAtual = n; },
       isSheetHidden: () => oculta,
       // como no Google: aba vazia devolve uma célula vazia
-      getDataRange: () => ({ getDisplayValues: () => (valores.length ? valores.map((l) => l.slice()) : [['']]) }),
+      getDataRange: () => ({ getDisplayValues: () => { contadores.leituras++; return valores.length ? valores.map((l) => l.slice()) : [['']]; } }),
       getLastRow: () => valores.length,
+      getLastColumn: () => valores.reduce((m, l) => Math.max(m, l.length), 0),
       appendRow: (l) => { valores.push(l); },
       setFrozenRows: () => {},
       setColumnWidth: () => {},
-      getRange: () => encadeado(),
+      // getRange(linha, coluna, nLinhas, nColunas).getDisplayValues() lê de verdade; qualquer outro método
+      // (formatação etc.) continua sendo aceito e ignorado.
+      getRange: (r, c, nr = 1, nc = 1) => {
+        const fatia = () => {
+          contadores.leituras++;
+          return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => {
+            const v = (valores[r - 1 + i] || [])[c - 1 + j];
+            return v == null ? '' : String(v);
+          }));
+        };
+        return new Proxy(encadeado(), { get: (alvo, k, rcv) => (k === 'getDisplayValues' ? fatia : Reflect.get(alvo, k, rcv)) });
+      },
       _valores: valores
     };
   };
@@ -138,7 +150,7 @@ function criarAmbiente(opcoes = {}) {
       getRemainingDailyQuota: () => (opcoes.cotaEmail != null ? opcoes.cotaEmail : 100)
     },
     SpreadsheetApp: {
-      openById: (id) => { if (!bancos[id]) throw new Error('Sem acesso à planilha ' + id); return bancos[id]; },
+      openById: (id) => { contadores.aberturas[id] = (contadores.aberturas[id] || 0) + 1; if (!bancos[id]) throw new Error('Sem acesso à planilha ' + id); return bancos[id]; },
       create: (nome) => criarPlanilha('CRIADA_' + proximoId++, nome, [criarAba('Página1', [])]),
       newDataValidation: () => encadeado()
     },
