@@ -247,7 +247,8 @@ function pedirCodigo_(emailBruto) {
     Utilities.sleep(800); // aproxima o tempo de resposta do caminho autorizado
     return resposta;
   }
-  if (MailApp.getRemainingDailyQuota() < 3) {
+  var cota = MailApp.getRemainingDailyQuota();
+  if (cota < 3) {
     registrarLog_(email, 'PEDIR_CODIGO', 'SEM_COTA_EMAIL');
     return resposta;
   }
@@ -255,46 +256,108 @@ function pedirCodigo_(emailBruto) {
   var codigo = codigoAleatorio_(CONFIG.CODIGO_DIGITOS);
   var registro = { h: hmac_('otp:' + email + ':' + codigo, obterProp_(PROP.SEGREDO)), t: 0 };
   cache.put('otp:' + id, JSON.stringify(registro), CONFIG.CODIGO_VALIDADE_S);
-  enviarEmailCodigo_(acesso, codigo);
-  registrarLog_(email, 'PEDIR_CODIGO', 'ENVIADO');
+  try {
+    enviarEmailCodigo_(acesso, codigo);
+  } catch (e) {
+    // O visitante recebe a mesma resposta de sempre; o motivo fica no log para diagnóstico.
+    registrarLog_(email, 'PEDIR_CODIGO', 'ERRO_ENVIO', String(e && e.message ? e.message : e).substr(0, 200));
+    return resposta;
+  }
+  registrarLog_(email, 'PEDIR_CODIGO', 'ENVIADO', 'cota restante ' + (cota - 1));
   return resposta;
 }
 
-function enviarEmailCodigo_(acesso, codigo) {
+/**
+ * Monta assunto, texto e HTML do e-mail do código.
+ * Pensado para não parecer golpe aos filtros de e-mail corporativos: nome da pessoa em minúsculas
+ * (nome todo em maiúsculas é sinal de spam), o motivo do e-mail dito com clareza (data e hora do
+ * pedido), "por que recebi isto" no rodapé, nenhum link, nenhuma imagem, nenhum pedido de urgência
+ * e o código só no corpo da mensagem (nunca no assunto).
+ */
+function montarEmailCodigo_(nome, codigo) {
   var meio = Math.floor(codigo.length / 2);
   var formatado = codigo.substr(0, meio) + '-' + codigo.substr(meio);
   var min = Math.round(CONFIG.CODIGO_VALIDADE_S / 60);
-  var primeiroNome = String(acesso.nome).split(' ')[0];
-  var hora = Utilities.formatDate(new Date(), CONFIG.FUSO, 'HH:mm');
-  // O assunto NÃO leva o código e muda a cada pedido: assunto com código, repetido várias
-  // vezes por um remetente externo, é o padrão que filtros de e-mail corporativos tratam
-  // como golpe. O código vai só no corpo da mensagem.
-  var assunto = CONFIG.NOME_SISTEMA + ': confirmação de acesso (' + hora + ')';
-  var texto = 'Olá, ' + primeiroNome + '!\n\n' +
-    'Recebemos às ' + hora + ' (horário de Brasília) um pedido de acesso ao ' + CONFIG.NOME_SISTEMA +
-    ' para este e-mail.\n\n' +
-    'Código de confirmação: ' + formatado + '\n\n' +
-    'Digite esse código na tela do painel. Ele vale por ' + min + ' minutos e só pode ser usado uma vez.\n\n' +
-    'Se não foi você, ignore esta mensagem: nenhuma ação é necessária. Não compartilhe o código com ninguém.\n\n' +
-    'Mensagem automática do ' + CONFIG.NOME_SISTEMA + '. Não é preciso responder.';
-  var html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;color:#0f172a;line-height:1.5">' +
-    '<p>Olá, ' + escaparHtml_(primeiroNome) + '!</p>' +
-    '<p>Recebemos às ' + hora + ' (horário de Brasília) um pedido de acesso ao <b>' + CONFIG.NOME_SISTEMA +
-    '</b> para este e-mail.</p>' +
-    '<p>Código de confirmação:</p>' +
-    '<p style="font-size:26px;letter-spacing:3px;font-weight:700;font-family:Consolas,Menlo,monospace;margin:4px 0 14px">' +
-    formatado + '</p>' +
-    '<p>Digite esse código na tela do painel. Ele vale por ' + min + ' minutos e só pode ser usado uma vez.</p>' +
-    '<p style="color:#64748b;font-size:13px">Se não foi você, ignore esta mensagem: nenhuma ação é necessária. ' +
-    'Não compartilhe o código com ninguém.</p>' +
-    '<p style="color:#94a3b8;font-size:12px">Mensagem automática do ' + CONFIG.NOME_SISTEMA + '. Não é preciso responder.</p></div>';
-  MailApp.sendEmail({
-    to: acesso.email,
-    subject: assunto,
-    body: texto,
-    htmlBody: html,
-    name: CONFIG.NOME_SISTEMA
-  });
+  var primeiro = String(nome == null ? '' : nome).trim().split(/\s+/)[0] || '';
+  primeiro = primeiro ? primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase() : '';
+  var agora = Utilities.formatDate(new Date(), CONFIG.FUSO, 'dd/MM/yyyy HH:mm:ss');
+  var data = agora.substr(0, 10), hora = agora.substr(11, 5);
+  var sistema = CONFIG.NOME_SISTEMA;
+  var saudacao = primeiro ? 'Olá, ' + primeiro + '.' : 'Olá.';
+  var duvidas = CONFIG.EMAIL_SUPORTE ? ' Dúvidas? Responda este e-mail.' : '';
+
+  var assunto = sistema + ': confirmação de acesso de ' + data.substr(0, 5) + ' às ' + hora;
+  var texto = saudacao + '\n\n' +
+    'Você pediu para entrar no ' + sistema + ' em ' + data + ', às ' + hora + ' (horário de Brasília).\n\n' +
+    'Seu código de entrada: ' + formatado + '\n\n' +
+    'Digite esse código na página do painel, no campo que apareceu depois que você informou o seu e-mail. ' +
+    'Ele vale por ' + min + ' minutos e só funciona uma vez.\n\n' +
+    'Se você não fez esse pedido, pode ignorar esta mensagem.\n\n' +
+    '--\n' +
+    'Você recebeu este e-mail porque o seu endereço está na lista de pessoas com acesso ao ' + sistema +
+    '. Mensagem automática.' + duvidas;
+
+  var p = 'style="margin:0 0 14px"';
+  var html = '<div style="background-color:#f4f6f8;padding:24px;font-family:Arial,Helvetica,sans-serif">' +
+    '<div style="max-width:520px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">' +
+    '<div style="background-color:#d4202f;padding:16px 24px;color:#ffffff;font-size:18px;font-weight:bold">' + escaparHtml_(sistema) + '</div>' +
+    '<div style="padding:24px;color:#1f2937;font-size:15px;line-height:1.55">' +
+    '<p ' + p + '>' + escaparHtml_(saudacao) + '</p>' +
+    '<p ' + p + '>Você pediu para entrar no <b>' + escaparHtml_(sistema) + '</b> em ' + data + ', às ' + hora + ' (horário de Brasília).</p>' +
+    '<p style="margin:0 0 6px">Seu código de entrada:</p>' +
+    '<p style="margin:0 0 16px"><span style="display:inline-block;padding:10px 16px;background-color:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;' +
+    'font-size:24px;font-weight:bold;letter-spacing:2px;font-family:Consolas,Menlo,monospace">' + formatado + '</span></p>' +
+    '<p ' + p + '>Digite esse código na página do painel, no campo que apareceu depois que você informou o seu e-mail. ' +
+    'Ele vale por ' + min + ' minutos e só funciona uma vez.</p>' +
+    '<p style="margin:0;color:#475569">Se você não fez esse pedido, pode ignorar esta mensagem.</p>' +
+    '</div>' +
+    '<div style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;color:#64748b;font-size:12px;line-height:1.5">' +
+    'Você recebeu este e-mail porque o seu endereço está na lista de pessoas com acesso ao ' + escaparHtml_(sistema) +
+    '. Mensagem automática.' + duvidas + '</div></div></div>';
+  return { subject: assunto, body: texto, htmlBody: html };
+}
+
+function enviarEmailCodigo_(acesso, codigo) {
+  var m = montarEmailCodigo_(acesso.nome, codigo);
+  var opcoes = { to: acesso.email, subject: m.subject, body: m.body, htmlBody: m.htmlBody };
+  if (CONFIG.NOME_REMETENTE) opcoes.name = CONFIG.NOME_REMETENTE;   // vazio: o Gmail usa o nome da conta
+  if (CONFIG.EMAIL_SUPORTE) opcoes.replyTo = CONFIG.EMAIL_SUPORTE;
+  MailApp.sendEmail(opcoes);
+}
+
+/**
+ * TESTE DE ENTREGA — execute manualmente no editor (não faz parte da API; ninguém chama isso pelo site).
+ * Escreva abaixo o e-mail de QUEM VAI CONFERIR e rode. Chegam 3 mensagens, com o código de exemplo
+ * 0000-0000 (não vale para entrar):
+ *   [TESTE A] modelo atual, remetente conforme CONFIG.NOME_REMETENTE
+ *   [TESTE B] modelo atual, remetente com o nome do sistema
+ *   [TESTE C] texto simples, sem formatação
+ * Peça para a pessoa dizer quais chegaram na caixa de entrada, quais foram para spam/quarentena e quais não chegaram.
+ */
+function testarEntregaEmail() {
+  var DESTINO = ''; // <- e-mail de quem vai conferir
+  return enviarVariantesTeste_(DESTINO);
+}
+
+function enviarVariantesTeste_(destinoBruto) {
+  var destino = normalizarEmail_(destinoBruto);
+  if (!emailValido_(destino)) throw new Error('Escreva o e-mail de quem vai conferir na linha DESTINO de testarEntregaEmail().');
+  var cota = MailApp.getRemainingDailyQuota();
+  if (cota < 5) throw new Error('Cota diária de e-mails quase no fim (' + cota + ' restantes).');
+  var base = montarEmailCodigo_('Teste de entrega', '00000000');
+  var a = { to: destino, subject: '[TESTE A] ' + base.subject, body: base.body, htmlBody: base.htmlBody };
+  if (CONFIG.NOME_REMETENTE) a.name = CONFIG.NOME_REMETENTE;
+  var b = { to: destino, subject: '[TESTE B] ' + base.subject, body: base.body, htmlBody: base.htmlBody, name: CONFIG.NOME_SISTEMA };
+  var c = {
+    to: destino,
+    subject: '[TESTE C] ' + CONFIG.NOME_SISTEMA + ': mensagem de teste',
+    body: 'Olá.\n\nEsta é uma mensagem de teste do ' + CONFIG.NOME_SISTEMA + '. Não é preciso responder.'
+  };
+  MailApp.sendEmail(a);
+  MailApp.sendEmail(b);
+  MailApp.sendEmail(c);
+  registrarLog_(destino, 'TESTE_ENTREGA', 'ENVIADO', 'variantes A, B e C');
+  return { enviados: 3, destino: destino, cotaRestante: cota - 3 };
 }
 
 function escaparHtml_(s) {

@@ -146,7 +146,7 @@ function criarAmbiente(opcoes = {}) {
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     MailApp: {
-      sendEmail: (o) => { contadores.mailsEnviados++; saidaEmails.push(o); },
+      sendEmail: (o) => { if (opcoes.falhaEmail) throw new Error(opcoes.falhaEmail); contadores.mailsEnviados++; saidaEmails.push(o); },
       getRemainingDailyQuota: () => (opcoes.cotaEmail != null ? opcoes.cotaEmail : 100)
     },
     SpreadsheetApp: {

@@ -41,7 +41,7 @@ function novo(opcoes) {
 }
 
 const codigoDoUltimoEmail = (amb) => {
-  const m = /Código de confirmação: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].body);
+  const m = /código de entrada: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].body);
   return m[1] + m[2];
 };
 
@@ -269,18 +269,95 @@ test('e-mail com caixa/espacos diferentes é reconhecido', () => {
   assert.equal(a.contadores.mailsEnviados, 1);
 });
 
-test('e-mail do código: 8 dígitos no corpo (não no assunto), sem link, sem o código no log', () => {
+test('e-mail do código: 8 dígitos no corpo (não no assunto), sem link, nome da conta como remetente', () => {
   const a = novo();
   a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
   const m = a.saidaEmails[0];
   const codigo = codigoDoUltimoEmail(a);
   assert.equal(codigo.length, 8);
-  assert.match(m.subject, /^Painel de Bonificação: confirmação de acesso \(\d{2}:\d{2}\)$/);
+  assert.match(m.subject, /^Painel de Bonificação: confirmação de acesso de \d{2}\/\d{2} às \d{2}:\d{2}$/);
   assert.ok(!m.subject.includes(codigo.slice(0, 4)) && !/\d{4}-?\d{4}/.test(m.subject), 'o assunto não leva o código');
   assert.ok(m.body.includes(codigo.slice(0, 4) + '-' + codigo.slice(4)), 'código formatado no texto');
   assert.ok(m.htmlBody.includes(codigo.slice(0, 4) + '-' + codigo.slice(4)), 'código formatado no HTML');
   assert.ok(!/https?:\/\//.test(m.body + m.htmlBody), 'sem links no e-mail');
-  assert.equal(m.name, 'Painel de Bonificação');
+  assert.ok(!/<img|<a |<script/i.test(m.htmlBody), 'sem imagens, links nem scripts');
+  assert.match(m.body, /^Olá, Dira\.\n/);
+  assert.match(m.body, /Você pediu para entrar no Painel de Bonificação em \d{2}\/\d{2}\/\d{4}, às \d{2}:\d{2}/);
+  assert.match(m.body, /Você recebeu este e-mail porque o seu endereço está na lista de pessoas com acesso/);
+  assert.equal(m.name, undefined, 'sem NOME_REMETENTE, o Gmail usa o nome da conta');
+  assert.equal(m.replyTo, undefined);
+});
+
+test('e-mail do código: nome em maiúsculas vira "Erick", HTML é escapado e o código não aparece em maiúsculas de spam', () => {
+  const a = novo();
+  const m = a.fn('montarEmailCodigo_', 'ERICK SILVA', '12345678');
+  assert.match(m.body, /^Olá, Erick\.\n/);
+  assert.ok(!/ERICK/.test(m.body + m.htmlBody));
+  const x = a.fn('montarEmailCodigo_', '<b>Zé</b> Teste', '12345678');
+  assert.ok(!x.htmlBody.includes('<b>Zé</b>') && x.htmlBody.includes('&lt;b&gt;'), 'nome com HTML é escapado');
+  assert.match(a.fn('montarEmailCodigo_', '', '12345678').body, /^Olá\.\n/, 'sem nome: saudação simples');
+});
+
+test('e-mail do código: NOME_REMETENTE e EMAIL_SUPORTE são usados quando preenchidos', () => {
+  const a = novo();
+  a.ctx.CONFIG.NOME_REMETENTE = 'Fulano (Painel de Bonificação)';
+  a.ctx.CONFIG.EMAIL_SUPORTE = 'suporte@empresa.exemplo';
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const m = a.saidaEmails[0];
+  assert.equal(m.name, 'Fulano (Painel de Bonificação)');
+  assert.equal(m.replyTo, 'suporte@empresa.exemplo');
+  assert.match(m.body, /Dúvidas\? Responda este e-mail\./);
+  assert.match(m.htmlBody, /Dúvidas\? Responda este e-mail\./);
+});
+
+test('falha no envio: mesma resposta ao visitante, motivo no log (sem o código)', () => {
+  const a = novo({ falhaEmail: 'Service invoked too many times for one day: email.' });
+  const r = a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  assert.equal(r.ok, true);
+  assert.equal(a.contadores.mailsEnviados, 0);
+  const ss = a.fn('SpreadsheetApp.openById', 'ID_ACESSOS_TESTE');
+  const log = JSON.parse(JSON.stringify(ss.getSheetByName('LOG_ACESSOS')._valores));
+  const linha = log.find((l) => l[3] === 'ERRO_ENVIO');
+  assert.ok(linha, 'ERRO_ENVIO registrado');
+  assert.match(linha[4], /too many times/);
+  assert.ok(!log.some((l) => l[3] === 'ENVIADO'));
+});
+
+test('log do pedido enviado traz a cota de e-mails que sobrou', () => {
+  const a = novo({ cotaEmail: 50 });
+  a.post({ acao: 'pedirCodigo', email: 'dira@exemplo.com' });
+  const ss = a.fn('SpreadsheetApp.openById', 'ID_ACESSOS_TESTE');
+  const log = JSON.parse(JSON.stringify(ss.getSheetByName('LOG_ACESSOS')._valores));
+  const linha = log.find((l) => l[3] === 'ENVIADO');
+  assert.equal(linha[4], 'cota restante 49');
+});
+
+test('teste de entrega: 3 variações (A, B, C) com código de exemplo, sem mexer em códigos reais', () => {
+  const a = novo();
+  const r = a.fn('enviarVariantesTeste_', '  Alguem@Exemplo.com ');
+  assert.equal(r.enviados, 3);
+  assert.equal(a.saidaEmails.length, 3);
+  assert.ok(a.saidaEmails.every((m) => m.to === 'alguem@exemplo.com'));
+  const [A, B, C] = a.saidaEmails;
+  assert.match(A.subject, /^\[TESTE A\] /); assert.match(B.subject, /^\[TESTE B\] /); assert.match(C.subject, /^\[TESTE C\] /);
+  assert.equal(A.name, undefined);
+  assert.equal(B.name, 'Painel de Bonificação');
+  assert.ok(A.htmlBody && B.htmlBody && !C.htmlBody && !C.name);
+  assert.ok(A.body.includes('0000-0000'), 'código de exemplo, que nunca vale para entrar');
+  const antes = a.saidaEmails.length;
+  assert.equal(a.post({ acao: 'entrar', email: 'alguem@exemplo.com', codigo: '00000000' }).ok, false);
+  assert.equal(a.saidaEmails.length, antes);
+});
+
+test('teste de entrega: exige destinatário válido, respeita a cota e não é acessível pelo site', () => {
+  const a = novo();
+  assert.throws(() => a.fn('enviarVariantesTeste_', ''), /Escreva o e-mail/);
+  assert.throws(() => a.fn('testarEntregaEmail'), /Escreva o e-mail/);
+  assert.equal(a.contadores.mailsEnviados, 0);
+  assert.throws(() => novo({ cotaEmail: 4 }).fn('enviarVariantesTeste_', 'alguem@exemplo.com'), /Cota diária/);
+  const r = a.post({ acao: 'testarEntregaEmail', email: 'alguem@exemplo.com' });
+  assert.equal(r.ok, false);
+  assert.equal(a.contadores.mailsEnviados, 0);
 });
 
 test('login completo e uso único do código', () => {

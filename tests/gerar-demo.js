@@ -84,7 +84,7 @@ Object.assign(amb.propriedades, { PLANILHA_BONIFICACAO_ID: 'B', PLANILHA_ACESSOS
 
 function entrar(email) {
   amb.post({ acao: 'pedirCodigo', email });
-  const m = /Código de confirmação: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].body);
+  const m = /código de entrada: (\d+)-(\d+)/.exec(amb.saidaEmails[amb.saidaEmails.length - 1].body);
   return amb.post({ acao: 'entrar', email, codigo: m[1] + m[2] });
 }
 const dir = entrar('diretoria@demo.exemplo'), ges = entrar('gestor@demo.exemplo');

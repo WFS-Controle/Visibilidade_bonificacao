@@ -56,7 +56,7 @@ Detalhes, limites e recomendações (LGPD): [`docs/SEGURANCA.md`](docs/SEGURANCA
 ```
 site/          Site estático (publicado no GitHub Pages e, opcionalmente, no Cloudflare Workers)
 apps-script/   API: Config, Util, Auth, Dados, Api (.gs) + appsscript.json
-tests/         Testes automatizados (82), gerador de dados de demonstração e trava de publicação
+tests/         Testes automatizados (88), gerador de dados de demonstração e trava de publicação
 docs/          Guia de configuração, guia do Cloudflare, segurança e modelo da lista de acessos
 .github/       Publicação automática no GitHub Pages
 wrangler.jsonc Configuração do Cloudflare Workers (só arquivos estáticos da pasta site/)
@@ -82,7 +82,7 @@ Siga o [`docs/GUIA-CONFIGURACAO.md`](docs/GUIA-CONFIGURACAO.md) (cerca de 20 min
 ## Desenvolvimento
 
 ```bash
-npm test            # 82 testes (login, bloqueios, filtro por equipe, cálculos, horas não autorizadas, pré-carga)
+npm test            # 88 testes (login, e-mail do código, bloqueios, filtro por equipe, cálculos, horas não autorizadas, pré-carga)
 npm run demo        # regenera site/demo/dados.json com dados FICTÍCIOS
 npm run verificar   # trava de publicação (a mesma do GitHub Actions)
 ```

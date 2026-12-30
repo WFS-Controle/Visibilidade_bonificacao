@@ -28,8 +28,17 @@ var INSTALACAO = {
 };
 
 var CONFIG = {
-  VERSAO: '1.3.1',
+  VERSAO: '1.3.2',
   NOME_SISTEMA: 'Painel de Bonificação',
+
+  // ---- E-mail do código de acesso ----
+  // Nome que aparece em "De". VAZIO = usa o nome da própria conta Gmail que roda a API (é o que os
+  // e-mails que já chegam bem na empresa fazem; nome de "sistema" vindo de Gmail pesa contra a entrega).
+  // Se preencher, vira o nome exibido, por exemplo 'Fulano (Painel de Bonificação)'.
+  NOME_REMETENTE: '',
+  // Opcional: e-mail de uma pessoa ou caixa DA EMPRESA para dúvidas. Se preenchido, as respostas vão
+  // para ele e o rodapé da mensagem convida a responder o e-mail. Vazio = sem resposta.
+  EMAIL_SUPORTE: '',
   FUSO: 'America/Sao_Paulo',
 
   // ---- Painéis disponíveis ----
