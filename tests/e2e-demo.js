@@ -106,15 +106,15 @@ async function entrar(p, url, email, codigo) {
     assert.ok(naDiretoria.pessoas.length >= 5, 'o demo tem casos');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.card--na').length), 1);
     assert.equal(await p.$eval('.card--na .card__titulo', (e) => e.textContent), 'Horas extras não autorizadas');
-    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na thead th')].map((e) => e.textContent)), ['Matrícula', 'Nome', 'Horas não autorizadas']);
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na thead th')].map((e) => e.textContent)), ['Matrícula', 'Nome', 'Gestor', 'Horas não autorizadas']);
     const hm = (s) => Math.floor(s / 3600) + ':' + String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const linhaNa = (x, comGestor = true) => (comGestor ? [x.m, x.n, x.g, hm(x.t)] : [x.m, x.n, hm(x.t)]);
     const linhasNa = async () => p.evaluate(() => [...document.querySelectorAll('.card--na tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent)));
-    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'lista = a da API, maior primeiro');
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => linhaNa(x)), 'lista = a da API, maior primeiro');
     const horasOrdem = naDiretoria.pessoas.map((x) => x.t);
     assert.deepEqual(horasOrdem, [...horasOrdem].sort((a, b) => b - a));
     assert.match(await p.$eval('.card--na .badge', (e) => e.textContent), new RegExp(naDiretoria.pessoas.length + ' colaboradores · ' + hm(naDiretoria.horas) + 'h'));
     assert.equal(await p.$eval('.card--na tfoot td:last-child', (e) => e.textContent), hm(naDiretoria.horas), 'total do rodapé');
-    assert.ok(!/gestor/i.test(await p.$eval('.card--na thead', (e) => e.textContent)), 'sem coluna de gestor');
     assert.equal(await p.evaluate(() => document.querySelector('.card--na').previousElementSibling === null && document.querySelector('.card--na').parentElement.previousElementSibling.classList.contains('grade-2')), true, 'o card fica logo abaixo dos gráficos');
     // com um gestor filtrado, só as pessoas dele
     const gOpt = await p.evaluate(() => { const o = document.querySelectorAll('select[aria-label="Filtrar por gestor"] option')[1]; return { v: o.value, t: o.textContent }; });
@@ -122,7 +122,8 @@ async function entrar(p, url, email, codigo) {
     await p.waitForSelector('.filtro-ativo');
     const chaveG = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
     const doGestor = naDiretoria.pessoas.filter((x) => chaveG(x.g) === gOpt.v);
-    assert.deepEqual(await linhasNa(), doGestor.map((x) => [x.m, x.n, hm(x.t)]), 'o card acompanha o filtro de gestor');
+    assert.deepEqual(await linhasNa(), doGestor.map((x) => linhaNa(x, false)), 'o card acompanha o filtro de gestor');
+    if (doGestor.length) assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na thead th')].map((e) => e.textContent)), ['Matrícula', 'Nome', 'Horas não autorizadas'], 'com um gestor filtrado a coluna Gestor some');
     if (!doGestor.length) assert.match(await p.$eval('.card--na', (e) => e.textContent), /Nenhuma hora extra não autorizada/);
     await p.evaluate(() => document.querySelector('.filtro-ativo button').click());
     await p.waitForFunction(() => !document.querySelector('.filtro-ativo'));
@@ -135,7 +136,7 @@ async function entrar(p, url, email, codigo) {
     // "Atualizar" relê tudo: o card das horas não autorizadas é buscado de novo, à parte, e volta preenchido
     await p.waitForFunction(() => window.__demo.includes('naoAutorizadas'));
     await p.waitForSelector('.card--na tbody tr');
-    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'depois de Atualizar a lista é a mesma');
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => linhaNa(x)), 'depois de Atualizar a lista é a mesma');
     // o botão "Por dia" não existe mais: o filtro de dias fica dentro do próprio gráfico de faixas
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('.pilula')].some((b) => b.textContent === 'Por dia')), false);
     assert.equal(await p.evaluate(() => document.querySelectorAll('.grade-2 .card:nth-child(2) .dias-filtro').length), 1, 'filtro de dias dentro do gráfico');
@@ -220,7 +221,7 @@ async function entrar(p, url, email, codigo) {
     assert.match(await p.$eval('.card--na .card__sub', (e) => e.textContent), /Carregando os lançamentos da semana/);
     await p.waitForSelector('.card--na tbody tr');
     assert.equal(await p.evaluate(() => document.querySelectorAll('.card--na[aria-busy]').length), 0);
-    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'o card preenchido depois é igual ao que viria junto');
+    assert.deepEqual(await linhasNa(), naDiretoria.pessoas.map((x) => linhaNa(x)), 'o card preenchido depois é igual ao que viria junto');
     const chamadasTarde = await p.evaluate(() => window.__demo);
     assert.equal(chamadasTarde.filter((x) => x === 'naoAutorizadas').length, 1, 'uma única chamada à parte: ' + chamadasTarde.join(','));
     // trocar de semana enquanto o card carrega: a resposta da semana antiga não pode sobrescrever a nova
@@ -229,7 +230,7 @@ async function entrar(p, url, email, codigo) {
     await p.waitForFunction(() => document.querySelector('.card--na tbody tr') && !document.querySelector('.card--na[aria-busy]'));
     const semanaOutra = dadosDemo.semanal.DIRETORIA[await p.evaluate(() => { const s = document.querySelector('select[aria-label="Semana"]'); return s.value; })];
     assert.ok(semanaOutra, 'semana do seletor existe na demo');
-    assert.deepEqual(await linhasNa(), semanaOutra.naoAutorizadas.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'cada semana mostra a sua lista');
+    assert.deepEqual(await linhasNa(), semanaOutra.naoAutorizadas.pessoas.map((x) => linhaNa(x)), 'cada semana mostra a sua lista');
 
     // 3) Longo prazo LIGADO: Diretoria vê 2 abas, matriz e gaveta
     await entrar(p, urlLongo, 'diretoria@demo.exemplo', '12345678');
@@ -252,7 +253,7 @@ async function entrar(p, url, email, codigo) {
     const naGestor = dadosDemo.semanal.GESTOR['2112-2712'].naoAutorizadas;
     assert.ok(naGestor.pessoas.length > 0 && naGestor.pessoas.length < naDiretoria.pessoas.length, 'gestor tem só uma parte');
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.card--na tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent))),
-      naGestor.pessoas.map((x) => [x.m, x.n, hm(x.t)]), 'gestor vê só as horas não autorizadas da própria equipe');
+      naGestor.pessoas.map((x) => linhaNa(x, false)), 'gestor vê só as horas não autorizadas da própria equipe');
 
     // 4) Sair volta ao login e limpa a sessão
     await p.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Sair')).click());

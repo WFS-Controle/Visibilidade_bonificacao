@@ -31,7 +31,7 @@ tela de login, ao entrar tudo aparece de uma vez; se ninguém abriu o site nos �
 
 **Horas extras não autorizadas:** a leitura da aba `TOTAL HE` (~47 mil linhas) é a parte mais lenta (~7 s com o cache frio), por isso o painel
 nunca espera por ela: se já está em cache vai junto; se não, o painel abre e o card é preenchido logo depois (ação `naoAutorizadas`).
-O painel semanal tem um card (matrícula, nome e horas) com os lançamentos da aba
+O painel semanal tem um card (matrícula, nome, gestor e horas) com os lançamentos da aba
 `TOTAL HE` cujo motivo é *HORA EXTRA NÃO AUTORIZADA*, na semana escolhida. Essas horas **não entram** nos totais do painel
 (a planilha semanal já as exclui). O gestor vê só a própria equipe; a Diretoria vê tudo.
 

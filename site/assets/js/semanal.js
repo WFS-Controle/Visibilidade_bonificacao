@@ -1,7 +1,7 @@
 /* Painel semanal: KPIs, gráficos e tabelas (Frequência 5/7, Gestor 5+, Consolidado). */
 import { h, icone, limpar, preencher, faixaQualidade, fmtHM, fmtInt, fmtPct, fmtDataHora, paraCsv, baixarCsv, paraTsv, copiarTexto, avisar } from './dom.js';
 import { graficoFaixas, graficoPorData, rankingEquipes, anel } from './charts.js';
-import { resumir, filtrarPorGestor, listarGestores, datasDaSemana, faixasDeHoras, aplicarDias, resumirNaoAutorizadas } from './calculos.js';
+import { resumir, filtrarPorGestor, listarGestores, datasDaSemana, faixasDeHoras, aplicarDias, resumirNaoAutorizadas, chaveGestor } from './calculos.js';
 import { logoCheia } from './marca.js';
 
 const POR_PAGINA = 50;
@@ -207,7 +207,7 @@ export function painelSemanal({ buscar, buscarNa, usuario, inicial }) {
   }
 
   /* Horas extras NÃO AUTORIZADAS da semana (lançamentos com esse motivo na aba bruta; não entram nos totais do painel).
-   * Só mostra matrícula, nome e horas. Segue o filtro de gestor da tela; o gestor logado já recebe só a própria equipe. */
+   * Mostra matrícula, nome, gestor e horas. Segue o filtro de gestor da tela; o gestor logado já recebe só a própria equipe. */
   function cardNaoAutorizadas() {
     const na = est.dados.naoAutorizadas;
     if (!na) return null;   // resposta de uma API antiga, sem este campo
@@ -230,12 +230,16 @@ export function painelSemanal({ buscar, buscarNa, usuario, inicial }) {
     const selo = n
       ? h('span', { class: 'badge badge--warn num' }, fmtInt(n) + (n === 1 ? ' colaborador' : ' colaboradores') + ' · ' + fmtHM(r.horas) + 'h')
       : h('span', { class: 'badge badge--ok' }, 'Nenhuma na semana');
+    // Coluna Gestor: some quando só há uma equipe na tela (gestor escolhido no filtro, ou gestor logado vendo só a sua)
+    const unico = filtrado() || (usuario.perfil !== 'DIRETORIA' && new Set(r.pessoas.map((p) => chaveGestor(p.g))).size <= 1);
     const corpoNa = n
       ? h('div', { class: 'tabela-cx tabela-cx--rolagem' }, h('table', { class: 'dados dados--na' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Matrícula'), h('th', {}, 'Nome'), h('th', { class: 'dir' }, 'Horas não autorizadas'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Matrícula'), h('th', {}, 'Nome'), unico ? null : h('th', {}, 'Gestor'), h('th', { class: 'dir' }, 'Horas não autorizadas'))),
         h('tbody', {}, ...r.pessoas.map((p) => h('tr', {},
-          h('td', { class: 'num' }, p.m || '–'), h('td', { class: 'nome', title: p.n }, p.n), h('td', { class: 'dir num' }, h('b', {}, fmtHM(p.t)))))),
-        n > 1 ? h('tfoot', {}, h('tr', {}, h('td', {}, ''), h('td', {}, 'Total'), h('td', { class: 'dir num' }, fmtHM(r.horas)))) : null))
+          h('td', { class: 'num' }, p.m || '–'), h('td', { class: 'nome', title: p.n }, p.n),
+          unico ? null : h('td', { class: 'nome', title: p.g }, p.g || '–'),
+          h('td', { class: 'dir num' }, h('b', {}, fmtHM(p.t)))))),
+        n > 1 ? h('tfoot', {}, h('tr', {}, h('td', {}, ''), h('td', {}, 'Total'), unico ? null : h('td', {}, ''), h('td', { class: 'dir num' }, fmtHM(r.horas)))) : null))
       : h('div', { class: 'vazio vazio--ok' }, icone('check', 'ico--lg'), h('b', {}, 'Nenhuma hora extra não autorizada'),
         filtrado() ? 'Na equipe de ' + nomeGestor() + ' não há lançamentos sem autorização nesta semana.' : 'Não há lançamentos sem autorização nesta semana.');
     return h('section', { class: 'bloco', 'aria-label': 'Horas extras não autorizadas' }, h('div', { class: 'card card--na' },
